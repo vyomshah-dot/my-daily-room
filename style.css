@@ -134,6 +134,27 @@ textarea { resize: vertical; }
 .zoom button { width: 48px; padding: 0; }
 #board-hint { position: absolute; top: calc(var(--top) + 18px); left: 16px; right: 74px; color: var(--soft); pointer-events: none; }
 
+#photos { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: calc(var(--top) + 10px) calc(var(--right) + 12px) 10px calc(var(--left) + 12px); }
+#photo-empty { display: grid; gap: 14px; padding: 8px 4px; width: 100%; max-width: 720px; margin: 0 auto; }
+#photo-tools, .switch { display: flex; justify-content: center; gap: 6px; }
+#photo-tools button { padding: 0 11px; font-size: .9rem; }
+button:disabled { opacity: .45; }
+#photo-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; border-radius: 12px; background: #26302c; }
+#photo-frame { position: relative; }
+#photo-canvas { display: block; width: 100%; height: 100%; }
+#crop-box { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px #0009; cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#crop-box button { position: absolute; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; background: none; touch-action: none; display: grid; place-items: center; }
+#crop-box button::before { content: ""; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 3px solid #14604f; }
+[data-corner^=n] { top: -22px; } [data-corner^=s] { bottom: -22px; } [data-corner$=w] { left: -22px; } [data-corner$=e] { right: -22px; }
+#photo-panels { display: grid; gap: 10px; width: 100%; max-width: 720px; margin: 0 auto; }
+#photo-panels > [data-for] { display: grid; gap: 8px; align-content: center; min-height: 184px; }
+#photo-panels .chips { justify-content: center; }
+#photo-sliders label { display: grid; grid-template-columns: 74px 1fr 40px; align-items: center; gap: 8px; color: var(--ink); }
+#photo-sliders label > * { margin: 0; }
+#photo-sliders output { text-align: right; font-variant-numeric: tabular-nums; }
+input[type=range] { -webkit-appearance: auto; appearance: auto; accent-color: var(--accent); min-height: 40px; padding: 0; border: 0; background: none; touch-action: pan-y; }
+.switch button { flex: 1; }
+
 @media (min-width: 800px) {
   body { flex-direction: row; }
   nav { order: 0; flex-direction: column; width: 104px; border: 0; border-right: 1px solid var(--line); padding-top: 18px; gap: 6px; }

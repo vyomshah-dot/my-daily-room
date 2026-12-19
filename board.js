@@ -303,6 +303,7 @@ export function initBoard({ items, save, remove, toast, editText, noteOf, openNo
   let fitNext = false;
   return {
     addCard,
+    addImage,
     hasCard: noteId => !!cardFor(noteId),
     removeCard: noteId => (cardFor(noteId) ? removeItem(cardFor(noteId).id) : []),
     growCard(note) { const item = cardFor(note.id), h = cardHeight(note.text); if (item && h > item.h) { item.h = h; save(item); } },

@@ -2,12 +2,13 @@ import { addDays, groupTasks, makeBackup, nextDue, readBackup, toDate, TYPES, WI
 import { del, loadAll, put, replaceAll } from './db.js';
 import { findTasks } from './parse.js';
 import { initBoard } from './board.js';
+import { initPhoto } from './photo.js';
 
-const VERSION = 'Draft 3 (Phase 2 and widgets)';
+const VERSION = 'Draft 3 (Phase 2, widgets and photos)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
-let view = 'today', board;
+let view = 'today', board, photo;
 
 // Text always goes in as text, never as HTML, so nothing typed or imported can run as code.
 function h(tag, props = {}, ...kids) {
@@ -302,7 +303,7 @@ const pages = {
     return [h('h1', {}, 'More'), installCard(),
       h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'), h('button', { onclick: () => picker.click() }, 'Import backup')), picker,
-        h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private.')),
+        h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. The photo open in Photos is not included.')),
       widgetCard(),
       h('div', { class: 'card' }, h('h2', {}, 'Storage on this device'), storage,
         h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything. Only a backup can bring it back.')),
@@ -317,6 +318,7 @@ function render() {
   $('#mic').hidden = !['notes', 'board'].includes(view);
   $('#mic').classList.toggle('raised', view === 'board'); // clear of the board's toolbar
   if (view === 'board') board.render();
+  else if (view === 'photos') photo.render();
   else $(`#${view}`).replaceChildren(...pages[view]().flat().filter(Boolean));
 }
 
@@ -341,6 +343,8 @@ try {
     noteOf(id) { const n = data.notes.get(id); return n && { text: n.text, when: format(n.created, { dateStyle: 'medium', timeStyle: 'short' }) }; },
     openNote: id => openNote(data.notes.get(id)),
     savedView: meta('view'), saveView: v => setMeta('view', v) });
+  photo = initPhoto({ toast, savedPhoto: meta('photo'), savedEdits: meta('photoEdits'), keepPhoto: p => setMeta('photo', p), keepEdits: e => setMeta('photoEdits', e),
+    toBoard(picture) { view = 'board'; render(); board.addImage(picture); } });
   if (!meta('started')) setMeta('started', Date.now());
   $('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { view = b.dataset.view; render(); } });
   $('#add').addEventListener('click', () => openTask());

@@ -23,6 +23,7 @@
   <symbol id="i-tasks" viewBox="0 0 24 24"><path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></symbol>
   <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="14" y="13" width="7" height="7" rx="1.5"/><path d="M7 14v3.5h4m-2-2 2 2-2 2"/></symbol>
   <symbol id="i-notes" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-photos" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.6"/><path d="m4 17 5-4 3 2.5 4-4.5 4.5 5"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
 </svg>
@@ -32,6 +33,7 @@
   <button data-view="tasks"><svg><use href="#i-tasks"/></svg>Tasks</button>
   <button data-view="board"><svg><use href="#i-board"/></svg>Board</button>
   <button data-view="notes"><svg><use href="#i-notes"/></svg>Notes</button>
+  <button data-view="photos"><svg><use href="#i-photos"/></svg>Photos</button>
   <button data-view="more"><svg><use href="#i-more"/></svg>More</button>
 </nav>
 
@@ -58,6 +60,25 @@
     <input id="image-file" type="file" accept="image/*" hidden>
   </section>
   <section id="notes" class="page" hidden></section>
+  <section id="photos" aria-label="Photos" hidden>
+    <div id="photo-empty"><h1>Photos</h1>
+      <p>Crop, turn and adjust a photo. It stays on this device, and your original is never changed.</p>
+      <div class="bar"><button data-act="open" class="primary">Choose a photo</button></div>
+    </div>
+    <div id="photo-tools" role="toolbar" aria-label="Photo" hidden>
+      <button data-act="open">Open</button><button data-act="undo">Undo</button><button data-act="reset">Reset</button><button data-act="board">To board</button><button data-act="save" class="primary">Save</button>
+    </div>
+    <div id="photo-stage" hidden><div id="photo-frame"><canvas id="photo-canvas" role="img" aria-label="Your photo with the edits"></canvas>
+      <div id="crop-box" tabindex="0" role="group" aria-label="Crop area. Arrow keys move it."><button data-corner="nw" aria-label="Top left corner"></button><button data-corner="ne" aria-label="Top right corner"></button><button data-corner="sw" aria-label="Bottom left corner"></button><button data-corner="se" aria-label="Bottom right corner"></button></div>
+    </div></div>
+    <div id="photo-panels" hidden>
+      <div data-for="crop"><div class="chips" id="photo-shapes"></div><div class="chips"><button data-act="turn">Turn right</button><button data-act="flip">Flip</button></div></div>
+      <div data-for="adjust" id="photo-sliders"></div>
+      <div data-for="looks"><div class="chips" id="photo-looks"></div></div>
+      <div class="switch"><button data-panel="crop">Crop</button><button data-panel="adjust">Adjust</button><button data-panel="looks">Looks</button></div>
+    </div>
+    <input id="photo-file" type="file" accept="image/*" hidden>
+  </section>
   <section id="more" class="page" hidden></section>
   <button id="add" hidden>+ New task</button>
   <button id="mic" aria-label="New voice note" hidden><svg><use href="#i-mic"/></svg></button>
