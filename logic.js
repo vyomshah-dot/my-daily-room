@@ -1,0 +1,112 @@
+// Pure rules: dates, repeats, grouping and backup checking. No screen or storage code here.
+// Dates are local "YYYY-MM-DD" and times "HH:MM", exactly what the date and time inputs return.
+
+const pad = n => String(n).padStart(2, '0');
+export const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+export const toDate = (date, time = '00:00') => {
+  const [y, m, d] = date.split('-').map(Number), [hh, mm] = time.split(':').map(Number);
+  return new Date(y, m - 1, d, hh, mm);
+};
+export const addDays = (date, n) => {
+  const d = toDate(date);
+  return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
+};
+
+// The next date after both the due date and today, so ticking a long-overdue task never lands in the past.
+export function nextDue(task, now = new Date()) {
+  const today = ymd(now), from = task.date > today ? task.date : today;
+  let next;
+  if (task.repeat === 'daily') return addDays(from, 1);
+  if (task.repeat === 'weekdays') {
+    next = addDays(from, 1);
+    while ([0, 6].includes(toDate(next).getDay())) next = addDays(next, 1);
+    return next;
+  }
+  if (task.repeat === 'weekly') {
+    next = task.date;
+    do next = addDays(next, 7); while (next <= from);
+    return next;
+  }
+  // Monthly keeps the original day, so the 31st goes 28 Feb, then back to 31 Mar.
+  const start = toDate(task.date), day = task.anchorDay || start.getDate();
+  let month = start.getMonth();
+  do {
+    month++;
+    const last = new Date(start.getFullYear(), month + 1, 0).getDate();
+    next = ymd(new Date(start.getFullYear(), month, Math.min(day, last)));
+  } while (next <= from);
+  return next;
+}
+
+export function groupTasks(tasks, now = new Date()) {
+  const today = ymd(now), time = hm(now), week = addDays(today, 7);
+  const groups = { overdue: [], today: [], week: [], later: [], undated: [] };
+  for (const t of tasks) {
+    if (t.done) continue;
+    if (!t.date) groups.undated.push(t);
+    else if (t.date < today || (t.date === today && t.time && t.time < time)) groups.overdue.push(t);
+    else if (t.date === today) groups.today.push(t);
+    else if (t.date <= week) groups.week.push(t);
+    else groups.later.push(t);
+  }
+  const rank = { high: 0, normal: 1, low: 2 };
+  const key = t => `${t.date || ''} ${t.time || '99:99'} ${rank[t.priority]} ${t.created}`;
+  for (const g of Object.values(groups)) g.sort((a, b) => (key(a) < key(b) ? -1 : 1));
+  return groups;
+}
+
+export const TYPES = ['task', 'reminder', 'deadline', 'call', 'errand'];
+export const REPEATS = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
+export const PRIORITIES = ['high', 'normal', 'low'];
+export const REMINDERS = ['', '0', '5', '15', '30', '60', '120', '1440', '10080']; // minutes before
+export const KINDS = ['note', 'box', 'circle', 'image', 'arrow'];
+
+// A backup is an outside file, so only known fields with sensible values get in.
+const text = v => (typeof v === 'string' ? v : '');
+const oneOf = (list, v, other) => (list.includes(v) ? v : other);
+const num = (v, other = 0) => (Number.isFinite(v) ? Math.max(-1e6, Math.min(1e6, v)) : other);
+const stamp = v => (Number.isFinite(v) && v > 0 && v < 8e15 ? v : null);
+const realDate = v => (/^\d{4}-\d\d-\d\d$/.test(v) && ymd(toDate(v)) === v ? v : '');
+const realTime = v => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : '');
+
+const clean = {
+  tasks(t) {
+    if (!text(t.title).trim()) return null;
+    const date = realDate(t.date);
+    return {
+      id: t.id, title: t.title, notes: text(t.notes), date, time: date && realTime(t.time),
+      type: oneOf(TYPES, t.type, 'task'), repeat: date ? oneOf(REPEATS, t.repeat, 'none') : 'none',
+      priority: oneOf(PRIORITIES, t.priority, 'normal'), remind: oneOf(REMINDERS, t.remind, ''),
+      anchorDay: t.anchorDay >= 1 && t.anchorDay <= 31 ? Math.floor(t.anchorDay) : null,
+      created: stamp(t.created) || Date.now(), done: stamp(t.done),
+    };
+  },
+  notes: n => (text(n.text).trim() ? { id: n.id, text: n.text, created: stamp(n.created) || Date.now() } : null),
+  board(b) {
+    if (!KINDS.includes(b.kind)) return null;
+    const base = { id: b.id, kind: b.kind, x: num(b.x), y: num(b.y) };
+    if (b.kind === 'arrow') return { ...base, x2: num(b.x2), y2: num(b.y2), a: text(b.a), b: text(b.b) };
+    const item = { ...base, w: Math.max(60, num(b.w, 180)), h: Math.max(40, num(b.h, 120)), z: num(b.z), text: text(b.text), color: oneOf([0, 1, 2, 3, 4], b.color, 0) };
+    if (b.kind !== 'image') return item;
+    return /^data:image\/(jpeg|png|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(text(b.src)) ? { ...item, src: b.src } : null;
+  },
+};
+
+export const makeBackup = (data, now = new Date()) =>
+  JSON.stringify({ app: 'my-daily-room', version: 1, exported: now.toISOString(), ...data });
+
+export function readBackup(json) {
+  let raw;
+  try { raw = JSON.parse(json); } catch { throw new Error('This file is damaged or is not a backup.'); }
+  if (raw?.app !== 'my-daily-room') throw new Error('This file is not a My Daily Room backup.');
+  if (raw.version !== 1) throw new Error('This backup came from a newer version of the app. Update the app first.');
+  const out = { exported: raw.exported, skipped: 0 };
+  for (const store of ['tasks', 'notes', 'board']) {
+    if (!Array.isArray(raw[store])) throw new Error('This backup is incomplete.');
+    const good = raw[store].map(x => (x && text(x.id) ? clean[store](x) : null)).filter(Boolean);
+    out.skipped += raw[store].length - good.length;
+    out[store] = good;
+  }
+  return out;
+}

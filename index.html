@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- The browser itself blocks this page from loading or contacting any other website. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>My Daily Room</title>
+<meta name="theme-color" content="#f3f6f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111816" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Daily Room">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="14" y="13" width="7" height="7" rx="1.5"/><path d="M7 14v3.5h4m-2-2 2 2-2 2"/></symbol>
+  <symbol id="i-notes" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+</svg>
+
+<nav aria-label="Main">
+  <button data-view="today"><svg><use href="#i-today"/></svg>Today</button>
+  <button data-view="tasks"><svg><use href="#i-tasks"/></svg>Tasks</button>
+  <button data-view="board"><svg><use href="#i-board"/></svg>Board</button>
+  <button data-view="notes"><svg><use href="#i-notes"/></svg>Notes</button>
+  <button data-view="more"><svg><use href="#i-more"/></svg>More</button>
+</nav>
+
+<main>
+  <section id="today" class="page" hidden></section>
+  <section id="tasks" class="page" hidden></section>
+  <section id="board" aria-label="Board" hidden>
+    <div id="canvas"><div id="world"><svg id="arrows" aria-hidden="true">
+      <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
+      <g id="lines"></g></svg></div></div>
+    <p id="board-hint" role="status"></p>
+    <div class="zoom">
+      <button data-act="in" aria-label="Zoom in">+</button><button data-act="out" aria-label="Zoom out">−</button><button data-act="fit">Fit</button>
+    </div>
+    <div id="add-tools" class="tools" role="toolbar" aria-label="Add to board">
+      <button data-act="note">Note</button><button data-act="box">Box</button><button data-act="circle">Circle</button>
+      <button data-act="arrow" aria-pressed="false">Arrow</button><button data-act="image">Image</button>
+    </div>
+    <div id="item-tools" class="tools" role="toolbar" aria-label="Selected item" hidden>
+      <button data-act="edit">Edit</button>
+      <button data-color="0" aria-label="Yellow"></button><button data-color="1" aria-label="Pink"></button><button data-color="2" aria-label="Blue"></button><button data-color="3" aria-label="Green"></button><button data-color="4" aria-label="White"></button>
+      <button data-act="front">Front</button><button data-act="delete" class="danger">Delete</button>
+    </div>
+    <input id="image-file" type="file" accept="image/*" hidden>
+  </section>
+  <section id="notes" class="page" hidden></section>
+  <section id="more" class="page" hidden></section>
+  <button id="add" hidden>+ <span></span></button>
+</main>
+
+<dialog id="task-sheet" aria-labelledby="task-heading">
+  <form method="dialog">
+    <header><h2 id="task-heading">Task</h2><button class="primary">Done</button></header>
+    <label>What needs doing?<input name="title" maxlength="300" autocomplete="off" enterkeyhint="done"></label>
+    <fieldset><legend>Type</legend><div class="chips" id="type-chips"></div></fieldset>
+    <fieldset><legend>Due</legend>
+      <div class="chips" id="date-presets"></div>
+      <div class="chips" id="time-presets"></div>
+      <div class="pair"><label>Date<input name="date" type="date"></label><label>Time<input name="time" type="time"></label></div>
+    </fieldset>
+    <div class="pair">
+      <label>Remind me<select name="remind">
+        <option value="">No reminder</option><option value="0">At the time</option><option value="5">5 minutes before</option><option value="15">15 minutes before</option><option value="30">30 minutes before</option><option value="60">1 hour before</option><option value="120">2 hours before</option><option value="1440">1 day before</option><option value="10080">1 week before</option></select></label>
+      <label>Repeat<select name="repeat">
+        <option value="none">Never</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
+    </div>
+    <p class="hint">Reminder choices are saved now. The alerts themselves arrive in Phase 3.</p>
+    <label>Priority<select name="priority"><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></label>
+    <label>Notes<textarea name="notes" rows="4"></textarea></label>
+    <p class="hint">Changes save as you type.</p>
+    <button type="button" id="task-delete" class="danger">Delete task</button>
+  </form>
+</dialog>
+
+<dialog id="text-sheet" aria-labelledby="text-heading">
+  <form method="dialog">
+    <header><h2 id="text-heading">Note</h2><button class="primary">Done</button></header>
+    <textarea name="text" aria-labelledby="text-heading"></textarea>
+    <button type="button" id="text-delete" class="danger">Delete note</button>
+  </form>
+</dialog>
+
+<div id="toast" popover="manual" role="status"><span></span><button hidden>Undo</button></div>
+<noscript>My Daily Room needs JavaScript.</noscript>
+</body>
+</html>
