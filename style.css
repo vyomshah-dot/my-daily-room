@@ -28,7 +28,7 @@ button:active { background: var(--tint); }
 
 main { flex: 1; min-height: 0; position: relative; }
 .page { height: 100%; overflow-y: auto; overscroll-behavior: contain;
-  padding: calc(var(--top) + 18px) calc(var(--right) + 16px) 96px calc(var(--left) + 16px); }
+  padding: calc(var(--top) + 18px) calc(var(--right) + 16px) 110px calc(var(--left) + 16px); }
 .page > * { max-width: 720px; margin-inline: auto; }
 .page > h2 { margin-block: 26px 8px; display: flex; gap: 8px; align-items: baseline; }
 .page > h2 span { color: var(--soft); font-weight: 400; }
@@ -42,6 +42,10 @@ nav svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-wi
 nav [aria-current] { color: var(--accent); font-weight: 650; }
 #add { position: absolute; right: calc(var(--right) + 16px); bottom: 16px; min-height: 54px; padding: 0 22px; border-radius: 27px;
   background: var(--accent); color: var(--on-accent); border: 0; font-weight: 600; box-shadow: 0 4px 14px #0004; }
+#mic { position: absolute; right: calc(var(--right) + 16px); bottom: 16px; width: 76px; height: 76px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; background: var(--accent); color: var(--on-accent); box-shadow: 0 4px 14px #0004; }
+#mic svg { width: 38px; height: 38px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#mic.raised { bottom: 80px; }
 
 .list { list-style: none; padding: 0; margin-block: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 h1 + .list { margin-top: 18px; }
@@ -70,7 +74,8 @@ dialog { width: 100%; max-width: none; height: var(--visible, 100dvh); max-heigh
 dialog::backdrop { background: #0007; }
 dialog form { display: grid; gap: 16px; align-content: start; min-height: 100%;
   padding: 0 calc(var(--right) + 16px) calc(var(--bottom) + 24px) calc(var(--left) + 16px); }
-dialog header { position: sticky; top: 0; z-index: 1; background: var(--bg); display: flex; justify-content: space-between; align-items: center;
+dialog header h2 { margin-right: auto; }
+dialog header { gap: 10px; position: sticky; top: 0; z-index: 1; background: var(--bg); display: flex; justify-content: space-between; align-items: center;
   padding: calc(var(--top) + 10px) 0 10px; }
 label, legend { font-size: .88rem; color: var(--soft); }
 label > * { margin-top: 4px; }
@@ -80,8 +85,8 @@ fieldset > div { margin-top: 8px; }
 input, select, textarea { display: block; width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; font-size: 17px; color: var(--ink);
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; -webkit-appearance: none; appearance: none; }
 textarea { resize: vertical; }
-#text-sheet form { grid-template-rows: auto 1fr auto; align-content: stretch; }
-#text-sheet textarea { min-height: 180px; resize: none; }
+#text-sheet form { grid-template-rows: auto auto 1fr auto auto; align-content: stretch; }
+#text-sheet textarea { min-height: 120px; resize: none; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips button { border-radius: 22px; padding: 0 13px; font-size: .94rem; }
@@ -103,6 +108,9 @@ textarea { resize: vertical; }
 #lines .hit { stroke: transparent; stroke-width: 32; pointer-events: stroke; }
 #lines .selected { stroke: var(--accent); stroke-width: 6; }
 .item { position: absolute; color: #16211e; padding: 12px; border-radius: 4px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: 0 2px 7px #0003; }
+.item.card { display: flex; flex-direction: column; gap: 6px; }
+.item.card div { flex: 1; min-height: 0; overflow: hidden; }
+.item.card time { flex: none; font-size: .76rem; color: #16211ecc; }
 .item.box, .item.circle { display: grid; place-content: center; text-align: center; border: 2px solid #16211e99; box-shadow: none; }
 .item.circle { border-radius: 50%; }
 .item.image { padding: 0; background: none; }

@@ -4,7 +4,10 @@ const SVG = 'http://www.w3.org/2000/svg';
 const between = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const hasText = item => ['note', 'box', 'circle'].includes(item.kind);
 
-export function initBoard({ items, save, remove, toast, editText, savedView, saveView }) {
+// A note card shows the note itself (by noteId), so there is only ever one copy of the words.
+const cardHeight = text => Math.min(260, 58 + 24 * text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 15)), 0));
+
+export function initBoard({ items, save, remove, toast, editText, noteOf, openNote, savedView, saveView }) {
   const canvas = $('#canvas'), world = $('#world'), lines = $('#lines'), hint = $('#board-hint'), file = $('#image-file');
   const els = new Map(), pointers = new Map();
   let view = { x: 0, y: 0, s: 1, ...savedView }, selected = null, gesture = null, arrowMode = false;
@@ -88,9 +91,15 @@ export function initBoard({ items, save, remove, toast, editText, savedView, sav
         els.set(item.id, el);
         world.append(el);
       }
-      el.className = `item ${item.kind} c${item.color}${item.id === selected ? ' selected' : ''}`;
-      el.setAttribute('aria-label', `${item.kind}: ${item.text || 'no text'}`);
-      if (hasText(item)) el.textContent = item.text;
+      const note = item.noteId && noteOf(item.noteId);
+      el.className = `item ${item.kind} ${item.noteId ? 'card ' : ''}c${item.color}${item.id === selected ? ' selected' : ''}`;
+      el.setAttribute('aria-label', `${item.kind}: ${note?.text || item.text || 'no text'}`);
+      if (note) {
+        const words = document.createElement('div'), when = document.createElement('time');
+        words.textContent = note.text;
+        when.textContent = note.when;
+        el.replaceChildren(words, when);
+      } else if (hasText(item)) el.textContent = item.text;
       place(item);
     }
     const current = items.get(selected);
@@ -122,6 +131,7 @@ export function initBoard({ items, save, remove, toast, editText, savedView, sav
     if (kind === 'note') edit(item);
   }
   function edit(item) {
+    if (item.noteId) return openNote(item.noteId);
     editText(item.kind === 'note' ? 'Board note' : 'Text', item.text, text => {
       item.text = text;
       render();
@@ -130,11 +140,33 @@ export function initBoard({ items, save, remove, toast, editText, savedView, sav
       save(item);
     });
   }
-  function removeSelected() {
-    const gone = [...items.values()].filter(i => i.id === selected || (i.kind === 'arrow' && [i.a, i.b].includes(selected)));
+  function removeItem(id) { // its arrows go with it
+    const gone = [...items.values()].filter(i => i.id === id || (i.kind === 'arrow' && [i.a, i.b].includes(id)));
     remove(gone.map(i => i.id));
+    return gone;
+  }
+  function removeSelected() {
+    const isCard = !!items.get(selected).noteId, gone = removeItem(selected);
     render();
-    toast('Deleted from board', () => { save(...gone); render(); });
+    toast(isCard ? 'Taken off the board. It is still in Notes.' : 'Deleted from board', () => { save(...gone); render(); });
+  }
+
+  const cardFor = noteId => solid().find(i => i.noteId === noteId);
+  function addCard(note) {
+    const all = solid(), box = canvas.getBoundingClientRect(), w = 180, h = cardHeight(note.text), gap = 16;
+    // Start in the middle of the screen if the board is open, otherwise at the top left of what is there.
+    const from = box.width ? toWorld(box.width / 2 - w * view.s / 2, box.height / 3 - h * view.s / 2)
+      : { x: Math.min(...all.map(i => i.x)), y: Math.min(...all.map(i => i.y)) };
+    const start = all.length ? from : { x: 24, y: 24 };
+    const free = p => all.every(i => p.x + w + gap <= i.x || i.x + i.w + gap <= p.x || p.y + h + gap <= i.y || i.y + i.h + gap <= p.y);
+    let spot = start;
+    for (let n = 0; n < 3000 && !free(spot); n++) spot = { x: start.x + (n % 3) * (w + gap), y: start.y + Math.floor(n / 3) * 40 };
+    const item = { id: crypto.randomUUID(), kind: 'note', noteId: note.id, ...spot, w, h, z: Math.max(0, ...all.map(i => i.z)) + 1, text: '', color: 0 };
+    save(item);
+    if (box.width) {
+      view = { ...view, x: box.width / 2 - (item.x + w / 2) * view.s, y: box.height / 2 - (item.y + h / 2) * view.s };
+      saveView(view);
+    }
   }
 
   async function addImage(blob) {
@@ -270,6 +302,10 @@ export function initBoard({ items, save, remove, toast, editText, savedView, sav
 
   let fitNext = false;
   return {
+    addCard,
+    hasCard: noteId => !!cardFor(noteId),
+    removeCard: noteId => (cardFor(noteId) ? removeItem(cardFor(noteId).id) : []),
+    growCard(note) { const item = cardFor(note.id), h = cardHeight(note.text); if (item && h > item.h) { item.h = h; save(item); } },
     render() { render(); if (fitNext) { fitNext = false; fit(); } },
     reset() { selected = null; els.forEach(el => el.remove()); els.clear(); fitNext = true; }, // after a restore
   };

@@ -87,20 +87,20 @@ const clean = {
     if (!KINDS.includes(b.kind)) return null;
     const base = { id: b.id, kind: b.kind, x: num(b.x), y: num(b.y) };
     if (b.kind === 'arrow') return { ...base, x2: num(b.x2), y2: num(b.y2), a: text(b.a), b: text(b.b) };
-    const item = { ...base, w: Math.max(60, num(b.w, 180)), h: Math.max(40, num(b.h, 120)), z: num(b.z), text: text(b.text), color: oneOf([0, 1, 2, 3, 4], b.color, 0) };
+    const item = { ...base, ...(text(b.noteId) && { noteId: b.noteId }), w: Math.max(60, num(b.w, 180)), h: Math.max(40, num(b.h, 120)), z: num(b.z), text: text(b.text), color: oneOf([0, 1, 2, 3, 4], b.color, 0) };
     if (b.kind !== 'image') return item;
     return /^data:image\/(jpeg|png|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(text(b.src)) ? { ...item, src: b.src } : null;
   },
 };
 
 export const makeBackup = (data, now = new Date()) =>
-  JSON.stringify({ app: 'my-daily-room', version: 1, exported: now.toISOString(), ...data });
+  JSON.stringify({ app: 'my-daily-room', version: 2, exported: now.toISOString(), ...data });
 
 export function readBackup(json) {
   let raw;
   try { raw = JSON.parse(json); } catch { throw new Error('This file is damaged or is not a backup.'); }
   if (raw?.app !== 'my-daily-room') throw new Error('This file is not a My Daily Room backup.');
-  if (raw.version !== 1) throw new Error('This backup came from a newer version of the app. Update the app first.');
+  if (![1, 2].includes(raw.version)) throw new Error('This backup came from a newer version of the app. Update the app first.');
   const out = { exported: raw.exported, skipped: 0 };
   for (const store of ['tasks', 'notes', 'board']) {
     if (!Array.isArray(raw[store])) throw new Error('This backup is incomplete.');
@@ -108,5 +108,8 @@ export function readBackup(json) {
     out.skipped += raw[store].length - good.length;
     out[store] = good;
   }
+  const noteIds = new Set(out.notes.map(n => n.id)), cards = out.board.filter(b => !b.noteId || noteIds.has(b.noteId));
+  out.skipped += out.board.length - cards.length; // cards whose note is missing
+  out.board = cards;
   return out;
 }

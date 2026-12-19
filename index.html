@@ -24,6 +24,7 @@
   <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="14" y="13" width="7" height="7" rx="1.5"/><path d="M7 14v3.5h4m-2-2 2 2-2 2"/></symbol>
   <symbol id="i-notes" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
 </svg>
 
 <nav aria-label="Main">
@@ -58,12 +59,14 @@
   </section>
   <section id="notes" class="page" hidden></section>
   <section id="more" class="page" hidden></section>
-  <button id="add" hidden>+ <span></span></button>
+  <button id="add" hidden>+ New task</button>
+  <button id="mic" aria-label="New voice note" hidden><svg><use href="#i-mic"/></svg></button>
 </main>
 
 <dialog id="task-sheet" aria-labelledby="task-heading">
   <form method="dialog">
-    <header><h2 id="task-heading">Task</h2><button class="primary">Done</button></header>
+    <header><h2 id="task-heading">Task</h2><button type="button" id="task-skip">Skip</button><button class="primary" value="save">Done</button></header>
+    <p id="task-found" class="banner"></p>
     <label>What needs doing?<input name="title" maxlength="300" autocomplete="off" enterkeyhint="done"></label>
     <fieldset><legend>Type</legend><div class="chips" id="type-chips"></div></fieldset>
     <fieldset><legend>Due</legend>
@@ -80,7 +83,7 @@
     <p class="hint">Reminder choices are saved now. The alerts themselves arrive in Phase 3.</p>
     <label>Priority<select name="priority"><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></label>
     <label>Notes<textarea name="notes" rows="4"></textarea></label>
-    <p class="hint">Changes save as you type.</p>
+    <p class="hint" id="save-hint"></p>
     <button type="button" id="task-delete" class="danger">Delete task</button>
   </form>
 </dialog>
@@ -88,7 +91,9 @@
 <dialog id="text-sheet" aria-labelledby="text-heading">
   <form method="dialog">
     <header><h2 id="text-heading">Note</h2><button class="primary">Done</button></header>
+    <p id="text-hint" class="hint"></p>
     <textarea name="text" aria-labelledby="text-heading"></textarea>
+    <div class="bar" id="note-tools"><button type="button" id="to-task" class="primary">Turn into task</button><button type="button" id="to-board">Put on board</button></div>
     <button type="button" id="text-delete" class="danger">Delete note</button>
   </form>
 </dialog>

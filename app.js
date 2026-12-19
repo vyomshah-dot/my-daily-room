@@ -1,8 +1,9 @@
 import { addDays, groupTasks, makeBackup, nextDue, readBackup, toDate, TYPES, ymd } from './logic.js';
 import { del, loadAll, put, replaceAll } from './db.js';
+import { findTasks } from './parse.js';
 import { initBoard } from './board.js';
 
-const VERSION = 'Draft 1 (Phase 1)';
+const VERSION = 'Draft 2 (Phase 2)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
@@ -77,17 +78,29 @@ function taskRow(t) {
 const section = (title, rows, cls = '') => rows.length ? [h('h2', { class: cls }, title, h('span', {}, String(rows.length))), h('ul', { class: 'list' }, rows)] : [];
 
 const taskSheet = $('#task-sheet'), form = $('#task-sheet form'), fields = form.elements;
-let draft, isNew;
-function openTask(task) {
+let draft, isNew, confirming, suggestions = [], suggested = 0;
+// With a suggestion (from a note), nothing is saved until "Save task" is tapped.
+function openTask(task, suggestion) {
   isNew = !task;
+  confirming = !!suggestion;
   draft = task ? { ...task } : { id: crypto.randomUUID(), title: '', notes: '', date: '', time: '', type: 'task', repeat: 'none', priority: 'normal', remind: '', anchorDay: null, created: Date.now(), done: null };
-  $('#task-heading').textContent = isNew ? 'New task' : 'Edit task';
+  if (confirming) {
+    const { heard, ...found } = suggestion;
+    Object.assign(draft, found, { anchorDay: found.date ? toDate(found.date).getDate() : null });
+    $('#task-found').textContent = heard.length ? `Found ${heard.map(w => `“${w}”`).join(', ')}: ${dayText(found.date)}${found.time ? `, ${timeText(found.time)}` : ''}. Please check it.` : 'No date found in this note. Add one if you need it.';
+  }
+  $('#task-found').hidden = $('#task-skip').hidden = !confirming;
+  $('#task-sheet .primary').textContent = confirming ? 'Save task' : 'Done';
+  $('#task-sheet .primary').disabled = confirming && !draft.title;
+  $('#save-hint').textContent = confirming ? 'Nothing is saved until you tap Save task.' : 'Changes save as you type.';
+  $('#task-heading').textContent = confirming ? (suggested > 1 ? `Task ${suggested - suggestions.length} of ${suggested}` : 'Save this task?') : isNew ? 'New task' : 'Edit task';
   $('#task-delete').hidden = isNew;
   buildPresets();
   fillTask();
+  taskSheet.returnValue = '';
   taskSheet.showModal();
   taskSheet.scrollTop = 0;
-  if (isNew) fields.title.focus(); else $('#task-sheet .primary').focus();
+  if (isNew && !confirming) fields.title.focus(); else $('#task-sheet .primary').focus();
 }
 function fillTask() {
   for (const f of ['title', 'date', 'time', 'remind', 'repeat', 'priority', 'notes']) if (fields[f].value !== draft[f]) fields[f].value = draft[f];
@@ -99,13 +112,21 @@ function changeTask(changes) {
   else if (!draft.date && (draft.time || draft.repeat !== 'none' || draft.remind)) draft.date = ymd(new Date());
   if ('date' in changes || !draft.anchorDay) draft.anchorDay = draft.date ? toDate(draft.date).getDate() : null;
   fillTask();
+  if (confirming) { $('#task-sheet .primary').disabled = !draft.title.trim(); return; }
   const title = draft.title.trim() || (isNew ? '' : data.tasks.get(draft.id).title); // an existing task keeps its last title
   if (title) save('tasks', { ...draft, title });
   else if (data.tasks.has(draft.id)) remove('tasks', draft.id); // a new task whose title was cleared again
 }
 form.addEventListener('input', e => { if (e.target.name) changeTask({ [e.target.name]: e.target.value }); });
 form.addEventListener('click', e => { const b = e.target.closest('[data-set]'); if (b) changeTask({ [b.dataset.set]: b.value }); });
+function nextSuggestion() { if (suggestions.length) openTask(null, suggestions.shift()); }
+$('#task-skip').addEventListener('click', () => taskSheet.close('skip'));
 taskSheet.addEventListener('close', () => {
+  if (confirming) {
+    if (taskSheet.returnValue === 'save') { save('tasks', { ...draft, title: draft.title.trim() }); toast('Task saved'); }
+    render();
+    return nextSuggestion();
+  }
   if (isNew && !draft.title.trim() && (draft.notes.trim() || draft.date)) toast('Not saved: the task had no title.');
   render();
 });
@@ -126,31 +147,54 @@ function buildPresets() {
 
 // ---- Text sheet: used by notes and by the board ----
 const textSheet = $('#text-sheet'), area = $('#text-sheet textarea');
-let onText, onTextClose, onTextDelete;
-function editText(heading, value, change, { close, remove: removeText } = {}) {
+let onText, onTextClose, onTextDelete, openedNote;
+function editText(heading, value, change, { close, remove: removeText, hint = '', note = false, onBoard = true } = {}) {
   [onText, onTextClose, onTextDelete] = [change, close, removeText];
   $('#text-heading').textContent = heading;
   $('#text-delete').hidden = !removeText;
+  $('#text-hint').textContent = hint;
+  $('#note-tools').hidden = !note;
+  $('#to-board').hidden = onBoard;
+  $('#to-task').disabled = !value.trim();
   area.value = value;
   textSheet.showModal();
   area.focus();
 }
-area.addEventListener('input', () => onText(area.value));
+area.addEventListener('input', () => { onText(area.value); $('#to-task').disabled = !area.value.trim(); });
 textSheet.addEventListener('close', () => onTextClose?.());
 $('#text-delete').addEventListener('click', () => onTextDelete());
 
 function openNote(note = { id: crypto.randomUUID(), text: '', created: Date.now() }) {
   const saved = data.notes.has(note.id);
+  openedNote = note.id;
   editText(saved ? 'Edit note' : 'New note', note.text,
     text => text.trim() ? save('notes', { ...note, text }) : data.notes.has(note.id) && remove('notes', note.id),
     {
+      note: true, onBoard: !saved || board.hasCard(note.id),
+      hint: saved ? '' : 'Tap the microphone on the iPhone keyboard and speak, or just type.',
       close() {
+        const now = data.notes.get(note.id);
+        if (now && saved) board.growCard(now);
+        else if (now) { board.addCard(now); toast('Note saved. It is on your board too.'); }
+        else if (saved) {
+          const gone = board.removeCard(note.id);
+          toast('Note deleted', () => { save('notes', note); save('board', ...gone); render(); });
+        }
         render();
-        if (saved && !data.notes.has(note.id)) toast('Note deleted', () => { save('notes', note); render(); });
       },
       remove: saved && (() => { remove('notes', note.id); textSheet.close(); }),
     });
 }
+$('#to-task').addEventListener('click', () => {
+  suggestions = findTasks(area.value);
+  suggested = suggestions.length;
+  textSheet.addEventListener('close', nextSuggestion, { once: true }); // after the note itself is saved
+  textSheet.close();
+});
+$('#to-board').addEventListener('click', () => {
+  textSheet.addEventListener('close', () => { const note = data.notes.get(openedNote); if (note) { board.addCard(note); render(); toast('Added to your board'); } }, { once: true });
+  textSheet.close();
+});
 const newest = (a, b) => b.created - a.created;
 const noteRow = n => h('li', { class: 'note' }, h('button', { class: 'open', onclick: () => openNote(n) },
   h('span', { class: 'text' }, n.text), h('span', { class: 'meta' }, format(n.created, { dateStyle: 'medium', timeStyle: 'short' }))));
@@ -220,7 +264,7 @@ const pages = {
   },
   notes() {
     const notes = [...data.notes.values()].sort(newest);
-    return [h('h1', {}, 'Notes'), notes.length ? h('ul', { class: 'list' }, notes.map(noteRow)) : h('p', { class: 'empty' }, 'No notes yet. Tap "New note" to write one.')];
+    return [h('h1', {}, 'Notes'), notes.length ? h('ul', { class: 'list' }, notes.map(noteRow)) : h('p', { class: 'empty' }, 'No notes yet. Tap the microphone, then speak or type.')];
   },
   more() {
     const last = meta('backup'), storage = h('p', { class: 'meta' });
@@ -235,14 +279,15 @@ const pages = {
       h('div', { class: 'card' }, h('h2', {}, 'Storage on this device'), storage,
         h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything. Only a backup can bring it back.')),
       h('div', { class: 'card' }, h('h2', {}, 'About'), h('p', {}, VERSION),
-        h('p', { class: 'hint' }, 'No account, no server, no tracking. Voice notes come in Phase 2 and reminders in Phase 3.'))];
+        h('p', { class: 'hint' }, 'No account, no server, no tracking. Reminders come in Phase 3.'))];
   },
 };
 function render() {
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== view;
   for (const b of document.querySelectorAll('nav button')) b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
-  $('#add').hidden = !['today', 'tasks', 'notes'].includes(view);
-  $('#add span').textContent = view === 'notes' ? 'New note' : 'New task';
+  $('#add').hidden = !['today', 'tasks'].includes(view);
+  $('#mic').hidden = !['notes', 'board'].includes(view);
+  $('#mic').classList.toggle('raised', view === 'board'); // clear of the board's toolbar
   if (view === 'board') board.render();
   else $(`#${view}`).replaceChildren(...pages[view]().flat().filter(Boolean));
 }
@@ -265,10 +310,13 @@ try {
   const stored = await loadAll();
   for (const s of Object.keys(data)) stored[s].forEach(i => data[s].set(i.id, i));
   board = initBoard({ items: data.board, save: (...i) => save('board', ...i), remove: ids => remove('board', ...ids), toast, editText,
+    noteOf(id) { const n = data.notes.get(id); return n && { text: n.text, when: format(n.created, { dateStyle: 'medium', timeStyle: 'short' }) }; },
+    openNote: id => openNote(data.notes.get(id)),
     savedView: meta('view'), saveView: v => setMeta('view', v) });
   if (!meta('started')) setMeta('started', Date.now());
   $('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { view = b.dataset.view; render(); } });
-  $('#add').addEventListener('click', () => (view === 'notes' ? openNote() : openTask()));
+  $('#add').addEventListener('click', () => openTask());
+  $('#mic').addEventListener('click', () => openNote());
   render();
   setInterval(refresh, 60000);
   document.addEventListener('visibilitychange', refresh);
