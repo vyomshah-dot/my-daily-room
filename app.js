@@ -1,9 +1,9 @@
-import { addDays, groupTasks, makeBackup, nextDue, readBackup, toDate, TYPES, ymd } from './logic.js';
+import { addDays, groupTasks, makeBackup, nextDue, readBackup, toDate, TYPES, WIDGET_LINK, widgetData, ymd } from './logic.js';
 import { del, loadAll, put, replaceAll } from './db.js';
 import { findTasks } from './parse.js';
 import { initBoard } from './board.js';
 
-const VERSION = 'Draft 2 (Phase 2)';
+const VERSION = 'Draft 3 (Phase 2 and widgets)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
@@ -60,7 +60,7 @@ function toggle(task) {
   if (task.done) save('tasks', { ...task, done: null });
   else if (task.repeat !== 'none') {
     const date = nextDue(task);
-    save('tasks', { ...task, date });
+    save('tasks', { ...task, date, lastDone: Date.now() });
     toast(`Done. Next: ${dayText(date)}`, undo);
   } else {
     save('tasks', { ...task, done: Date.now() });
@@ -237,6 +237,32 @@ async function importBackup(file) {
   toast('Backup restored');
 }
 
+// ---- Widgets, drawn by the free Scriptable app ----
+let widgetScript = '';
+fetch('widget.js').then(r => r.text()).then(t => { widgetScript = t; }).catch(console.error); // ready early: iPhone only allows copying right on the tap
+const widgetList = () => widgetData({ tasks: data.tasks.values(), notes: data.notes.values() });
+// Only a changed task or note makes them old. A new day does not: the widgets work out "overdue" and "tomorrow" themselves.
+const widgetKey = list => JSON.stringify([list.tasks.map(String).sort(), list.note]);
+const widgetsOld = () => meta('widgets') && meta('widgets') !== widgetKey(widgetList());
+function updateWidgets() {
+  const list = widgetList();
+  setMeta('widgets', widgetKey(list));
+  location.href = WIDGET_LINK + encodeURIComponent(JSON.stringify({ ...list, at: Date.now() }));
+  render();
+}
+const copyScript = () => navigator.clipboard.writeText(widgetScript).then(() => toast('Copied. Now paste it into Scriptable.'), () => toast('Could not copy. Please try again.'));
+const widgetCard = () => h('div', { class: 'card' }, h('h2', {}, 'Widgets'),
+  h('p', {}, 'Tap after changes to show your latest list on the Home Screen and Lock Screen.'),
+  h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: updateWidgets }, 'Update widgets')),
+  h('details', {}, h('summary', {}, 'Set up (once)'), h('ol', {},
+    h('li', {}, 'Install the free app Scriptable from the App Store.'),
+    h('li', {}, h('button', { onclick: copyScript }, 'Copy widget script')),
+    h('li', {}, h('a', { href: 'scriptable:///add' }, 'Open a new script in Scriptable'), ', paste, and name it exactly Daily Room.'),
+    h('li', {}, 'Come back here and tap Update widgets.'),
+    h('li', {}, 'Touch and hold the Home Screen, tap Edit, Add Widget, Scriptable, and pick a size.'),
+    h('li', {}, 'Touch and hold the new widget, tap Edit Widget, and set Script to Daily Room. In Parameter, type one word: today, next, week, deadlines, progress or note.'))),
+  h('p', { class: 'hint' }, 'Your list goes straight from this app to Scriptable on this phone. Anyone who can see your screen can read a widget.'));
+
 // ---- Pages ----
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const onPhone = /iPhone|iPad/.test(navigator.userAgent);
@@ -251,6 +277,7 @@ const pages = {
       h('p', { class: 'meta' }, format(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })), installCard(),
       backupDue() && h('div', { class: 'banner' }, h('p', {}, 'Time for your weekly backup. If the app is deleted, everything in it goes too.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'))),
+      widgetsOld() && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, 'Your widgets show an older list.'), h('button', { onclick: updateWidgets }, 'Update widgets'))),
       section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)),
       !g.today.length && h('p', { class: 'empty' }, 'Nothing else due today.'),
       section('Next 7 days', g.week.map(taskRow)), section("Today's notes", notes.map(noteRow))];
@@ -276,6 +303,7 @@ const pages = {
       h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'), h('button', { onclick: () => picker.click() }, 'Import backup')), picker,
         h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private.')),
+      widgetCard(),
       h('div', { class: 'card' }, h('h2', {}, 'Storage on this device'), storage,
         h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything. Only a backup can bring it back.')),
       h('div', { class: 'card' }, h('h2', {}, 'About'), h('p', {}, VERSION),

@@ -56,6 +56,18 @@ export function groupTasks(tasks, now = new Date()) {
   return groups;
 }
 
+// The link that hands today's list to the widgets. It opens the Scriptable app on this phone; nothing goes online.
+export const WIDGET_LINK = 'scriptable:///run/Daily%20Room?data=';
+export function widgetData({ tasks, notes }, now = new Date()) {
+  const g = groupTasks(tasks, now), today = ymd(now), note = [...notes].sort((a, b) => b.created - a.created)[0];
+  const list = [...g.overdue, ...g.today, ...g.week, ...g.later, ...g.undated].map(t => [t.title.slice(0, 80), t.date, t.time, t.type, t.priority]);
+  const data = { v: 1, day: today, done: [...tasks].filter(t => [t.done, t.lastDone].some(d => d && ymd(new Date(d)) === today)).length,
+    tasks: list, note: note ? [note.text.slice(0, 300), note.created] : null };
+  // shortcut: the link is kept under about 12,000 characters by leaving out the furthest tasks; use a shared file if lists outgrow it
+  while (encodeURIComponent(JSON.stringify(data)).length > 12000 && list.length) list.pop();
+  return data;
+}
+
 export const TYPES = ['task', 'reminder', 'deadline', 'call', 'errand'];
 export const REPEATS = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
 export const PRIORITIES = ['high', 'normal', 'low'];
@@ -79,7 +91,7 @@ const clean = {
       type: oneOf(TYPES, t.type, 'task'), repeat: date ? oneOf(REPEATS, t.repeat, 'none') : 'none',
       priority: oneOf(PRIORITIES, t.priority, 'normal'), remind: oneOf(REMINDERS, t.remind, ''),
       anchorDay: t.anchorDay >= 1 && t.anchorDay <= 31 ? Math.floor(t.anchorDay) : null,
-      created: stamp(t.created) || Date.now(), done: stamp(t.done),
+      created: stamp(t.created) || Date.now(), done: stamp(t.done), ...(stamp(t.lastDone) && { lastDone: t.lastDone }),
     };
   },
   notes: n => (text(n.text).trim() ? { id: n.id, text: n.text, created: stamp(n.created) || Date.now() } : null),

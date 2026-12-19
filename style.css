@@ -67,7 +67,10 @@ summary { min-height: 44px; padding: 10px 0; font-weight: 600; cursor: pointer; 
 .page > .banner, .page > .card { margin-top: 14px; }
 .card { background: var(--card); border: 1px solid var(--line); }
 .warn { border-left: 5px solid var(--bad); }
-.bar { display: flex; flex-wrap: wrap; gap: 10px; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.bar span { flex: 1; min-width: 150px; }
+ol { margin: 0; padding-left: 22px; display: grid; gap: 12px; }
+a { color: var(--accent); }
 
 dialog { width: 100%; max-width: none; height: var(--visible, 100dvh); max-height: none; margin: 0; border: 0; padding: 0;
   top: var(--shift, 0); background: var(--bg); color: var(--ink); overflow-y: auto; overscroll-behavior: contain; }
