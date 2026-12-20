@@ -1,3 +1,4 @@
+import { showPop } from './compat.js'; // first, so the rest can rely on it
 import { addDays, alertKey, groupTasks, inQuiet, makeBackup, newAlerts, nextDue, readBackup, toDate, trimAlerts, TYPES, WIDGET_LINK, widgetData, ymd } from './logic.js';
 import { calendarFile, calendarKey, upcoming } from './calendar.js';
 import { play, unlock } from './chime.js';
@@ -5,8 +6,9 @@ import { del, loadAll, put, replaceAll } from './db.js';
 import { findTasks } from './parse.js';
 import { initBoard } from './board.js';
 import { initPhoto } from './photo.js';
+import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 4 (Phase 3: alerts, calendar and badge)';
+const VERSION = 'Draft 4 (Phase 3, older iPhones and GitHub storage)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
@@ -31,23 +33,23 @@ const failed = error => {
 const save = (store, ...items) => {
   if (store === 'tasks') checkAlerts(); // anything already due still alerts
   items.forEach(i => data[store].set(i.id, i));
+  if (store !== 'meta') setMeta('changed', Date.now()); // tells the GitHub copy it is behind
   if (store === 'tasks') checkAlerts(true); // a reminder set for a moment that has passed stays quiet
   return put(store, ...items).catch(failed);
 };
-const remove = (store, ...ids) => { ids.forEach(id => data[store].delete(id)); return del(store, ...ids).catch(failed); };
+const remove = (store, ...ids) => { ids.forEach(id => data[store].delete(id)); setMeta('changed', Date.now()); return del(store, ...ids).catch(failed); };
 const setMeta = (id, value) => save('meta', { id, value });
 const meta = id => data.meta.get(id)?.value;
 
 let toastTimer;
 function toast(message, undo, ms = 6000) {
   const el = $('#toast'), button = $('#toast button');
-  if (el.matches(':popover-open')) el.hidePopover(); // showing it again lifts it above any open sheet
   $('#toast span').textContent = message;
   button.hidden = !undo;
-  button.onclick = () => { el.hidePopover(); undo(); };
-  el.showPopover();
+  button.onclick = () => { el.hidden = true; undo(); };
+  showPop(el);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.matches(':popover-open') && el.hidePopover(), ms);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 // ---- Wording ----
@@ -232,8 +234,9 @@ async function handOver(files, what) {
     return false;
   }
 }
+const everything = () => ({ tasks: [...data.tasks.values()], notes: [...data.notes.values()], board: [...data.board.values()] });
 async function exportBackup() {
-  const json = makeBackup({ tasks: [...data.tasks.values()], notes: [...data.notes.values()], board: [...data.board.values()] });
+  const json = makeBackup(everything());
   const name = `my-daily-room-${ymd(new Date())}`;
   // Some Safari versions may refuse to share .json, so the same content is offered as .txt. Import reads both.
   const files = [new File([json], `${name}.json`, { type: 'application/json' }), new File([json], `${name}.txt`, { type: 'text/plain' })];
@@ -242,20 +245,87 @@ async function exportBackup() {
   render();
   toast('Backup handed over. Check that it is in Files.');
 }
-async function importBackup(file) {
+async function importBackup(json) { // true when it was restored
   let backup;
-  try { backup = readBackup(await file.text()); } catch (error) { return toast(error.message); }
+  try { backup = readBackup(json); } catch (error) { toast(error.message); return false; }
   const count = b => `${b.tasks.length} tasks, ${b.notes.length} notes and ${b.board.length} board items`;
   const now = { tasks: [...data.tasks], notes: [...data.notes], board: [...data.board] };
   const made = Date.parse(backup.exported);
-  if (!confirm(`Restore this backup${made ? ` from ${format(made, { dateStyle: 'medium' })}` : ''}?\n\nIt has ${count(backup)}.\n\nIt REPLACES what is in the app now: ${count(now)}.${backup.skipped ? `\n\n${backup.skipped} damaged items will be left out.` : ''}`)) return;
-  try { await replaceAll(backup); } catch (error) { console.error(error); return toast('Import failed. Nothing was changed.'); }
+  if (!confirm(`Restore this backup${made ? ` from ${format(made, { dateStyle: 'medium' })}` : ''}?\n\nIt has ${count(backup)}.\n\nIt REPLACES what is in the app now: ${count(now)}.${backup.skipped ? `\n\n${backup.skipped} damaged items will be left out.` : ''}`)) return false;
+  try { await replaceAll(backup); } catch (error) { console.error(error); toast('Import failed. Nothing was changed.'); return false; }
   for (const s of ['tasks', 'notes', 'board']) { data[s].clear(); backup[s].forEach(i => data[s].set(i.id, i)); }
   if (made) setMeta('backup', Math.min(made, Date.now()));
+  setMeta('changed', Date.now());
   checkAlerts(true);
   board.reset();
   render();
   toast('Backup restored');
+  return true;
+}
+
+// ---- GitHub storage: an extra copy in your own private repository ----
+let saving = false, lastTry = 0;
+const keepGithub = (account, changes) => meta('github')?.repo === account.repo && setMeta('github', { ...meta('github'), ...changes }); // not after Disconnect
+async function saveToGithub(byHand) {
+  const account = meta('github'), started = Date.now();
+  if (!account || saving) return;
+  saving = true;
+  lastTry = started;
+  if (byHand) toast('Saving to GitHub…', null, 60000);
+  try {
+    const { sha, megabytes } = await saveCopy(account, everything(), sha => keepGithub(account, { seen: [...account.seen, sha] }));
+    await keepGithub(account, { seen: [sha], megabytes, saved: started, problem: '', other: '' });
+    await setMeta('backup', started);
+    if (byHand) toast('Saved to GitHub');
+  } catch (error) {
+    if (!error.offline) { console.warn(error); await keepGithub(account, { problem: error.message, other: error.other || '' }); }
+    if (byHand) toast(error.message);
+  } finally { saving = false; }
+  if (byHand) render();
+}
+const githubBehind = () => meta('github') && (meta('changed') || 1) > (meta('github').saved || 0);
+// A copy from somewhere else is never overwritten without asking, so then it waits for you.
+const saveSoon = gap => { if (githubBehind() && !meta('github').other && Date.now() - lastTry > gap) saveToGithub(); };
+async function connectGithub(repo, token) {
+  repo = repo.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git|\/)$/, '');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token.trim()) return toast('Fill in the repository, like name/my-daily-room-data, and the key.');
+  await setMeta('github', { repo, token: token.trim(), seen: [] });
+  await saveToGithub(true);
+  if (!meta('github').saved && !meta('github').other) { remove('meta', 'github'); render(); } // a wrong key is not kept
+}
+async function restoreFromGithub() {
+  const account = meta('github');
+  toast('Fetching your copy…', null, 60000);
+  try {
+    const { json, sha } = await fetchCopy(account);
+    $('#toast').hidden = true;
+    if (await importBackup(json)) { await keepGithub(account, { seen: [sha], saved: Date.now(), problem: '', other: '' }); render(); }
+  } catch (error) { console.warn(error); toast(error.message); }
+}
+function replaceGithub() {
+  if (!confirm('Save this phone\'s data over the copy on GitHub?\n\nThe older copy stays in the repository\'s history.')) return;
+  setMeta('github', { ...meta('github'), seen: [meta('github').other] });
+  saveToGithub(true);
+}
+function githubCard() {
+  const g = meta('github'), title = h('h2', {}, 'GitHub storage');
+  if (!g) {
+    const owner = /\.github\.io$/.test(location.hostname) ? location.hostname.split('.')[0] : 'your-name';
+    const repo = h('input', { value: `${owner}/my-daily-room-data`, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
+    const token = h('input', { type: 'password', autocomplete: 'off' });
+    return h('div', { class: 'card', id: 'github' }, title, h('p', {}, 'Keeps a copy of your tasks, notes and board in your own private GitHub repository, with older versions.'),
+      h('label', {}, 'Repository', repo), h('label', {}, 'Key (GitHub calls it a fine-grained token)', token),
+      h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => connectGithub(repo.value, token.value) }, 'Connect')),
+      h('p', { class: 'hint' }, 'The guide shows how to make the key. It stays on this phone and is never in a backup. GitHub can read what is stored there, so leave out passwords.'));
+  }
+  return h('div', { class: `card ${g.problem ? 'warn' : ''}`, id: 'github' }, title,
+    h('p', {}, g.problem || (githubBehind() ? 'Changes are waiting to be saved.' : 'Everything is saved.')),
+    h('p', { class: 'meta' }, `${g.repo}${g.saved ? ` · last saved ${format(g.saved, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}${g.megabytes === undefined ? '' : ` · ${Math.ceil(g.megabytes)} of about 10,000 megabytes`}`),
+    g.megabytes > 9000 && h('p', {}, 'This repository is nearly full. Make a new private one, tap Disconnect, then connect the new one. The old one keeps its history.'),
+    h('div', { class: 'bar' }, g.other ? h('button', { onclick: replaceGithub }, 'Replace GitHub copy') : h('button', { class: 'primary', onclick: () => saveToGithub(true) }, 'Save now'),
+      h('button', { class: g.other ? 'primary' : '', onclick: restoreFromGithub }, 'Restore'),
+      h('button', { onclick: () => { remove('meta', 'github'); render(); toast('Disconnected. The copy stays on GitHub.'); } }, 'Disconnect')),
+    h('p', { class: 'hint' }, 'Saves by itself while the app is open and you are online. The app keeps working without it.'));
 }
 
 // ---- Alerts: a list, a pop-up card and a sound while the app is open ----
@@ -284,15 +354,15 @@ function checkAlerts(silently) {
 function showCard() {
   const card = $('#alert');
   onCard = onCard.filter(a => alertTask(a) && alerts().some(b => b.key === a.key && !b.read));
-  if (card.matches(':popover-open')) card.hidePopover();
+  card.hidden = true;
   if (!onCard.length || $('dialog[open]')) return; // an open form comes first; the card follows when it closes
   const one = onCard.length === 1 && alertTask(onCard[0]);
-  const close = after => () => { if (one) markRead(onCard[0].key); onCard = []; card.hidePopover(); after?.(); render(); };
+  const close = after => () => { if (one) markRead(onCard[0].key); onCard = []; card.hidden = true; after?.(); render(); };
   card.replaceChildren(h('strong', {}, one ? one.title : `${onCard.length} reminders`),
     h('p', { class: 'meta' }, one ? dueText(one) : onCard.slice(0, 3).map(a => a.title).join(', ') + (onCard.length > 3 ? ' and more' : '')),
     h('div', { class: 'bar' }, ...(one ? [h('button', { class: 'primary', onclick: close(() => toggle(one)) }, 'Done'), h('button', { onclick: close(() => openTask(one)) }, 'Open')]
       : [h('button', { class: 'primary', onclick: close(() => { view = 'alerts'; }) }, 'See all')]), h('button', { onclick: close() }, 'Close')));
-  card.showPopover();
+  showPop(card);
 }
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => setTimeout(showCard)));
 const alertRow = a => {
@@ -392,6 +462,7 @@ const pages = {
       h('p', { class: 'meta' }, format(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })), installCard(),
       backupDue() && h('div', { class: 'banner' }, h('p', {}, 'Time for your weekly backup. If the app is deleted, everything in it goes too.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'))),
+      meta('github')?.problem && h('div', { class: 'banner warn' }, h('p', {}, `GitHub copy: ${meta('github').problem}`), h('div', { class: 'bar' }, h('button', { onclick: () => { view = 'more'; render(); } }, 'Open More'))),
       widgetsOld() && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, 'Your widgets and their reminders use an older list.'), h('button', { onclick: updateWidgets }, 'Update widgets'))),
       section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)),
       !g.today.length && h('p', { class: 'empty' }, 'Nothing else due today.'),
@@ -416,7 +487,7 @@ const pages = {
   },
   more() {
     const last = meta('backup'), storage = h('p', { class: 'meta' });
-    const picker = h('input', { type: 'file', accept: '.json,.txt', hidden: '', onchange: e => e.target.files[0] && importBackup(e.target.files[0]) });
+    const picker = h('input', { type: 'file', accept: '.json,.txt', hidden: '', onchange: async e => e.target.files[0] && importBackup(await e.target.files[0].text()) });
     Promise.all([navigator.storage?.persisted?.(), navigator.storage?.estimate?.()]).then(([kept, size]) => {
       storage.textContent = `${kept ? 'Protected from automatic clean-up.' : 'Not yet protected from automatic clean-up, so keep backups.'} About ${((size?.usage || 0) / 1048576).toFixed(1)} megabytes used.`;
     }).catch(() => {});
@@ -424,11 +495,11 @@ const pages = {
       h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'), h('button', { onclick: () => picker.click() }, 'Import backup')), picker,
         h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. The photo open in Photos is not included.')),
-      alertCard(), calendarCard(), widgetCard(), badgeCard(),
+      githubCard(), alertCard(), calendarCard(), widgetCard(), badgeCard(),
       h('div', { class: 'card' }, h('h2', {}, 'Storage on this device'), storage,
         h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything. Only a backup can bring it back.')),
       h('div', { class: 'card' }, h('h2', {}, 'About'), h('p', {}, VERSION),
-        h('p', { class: 'hint' }, 'No account, no server, no tracking.'))];
+        h('p', { class: 'hint' }, 'No tracking. Your data leaves this phone only if you connect GitHub, or hand it to another app yourself.'))];
   },
 };
 function render() {
@@ -457,31 +528,36 @@ fitSheets();
 const refresh = () => {
   if (document.hidden) return;
   checkAlerts();
+  saveSoon(3e5); // at most every 5 minutes while you work
   if (['today', 'tasks'].includes(view)) render(); else showCounts();
 };
 
 navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' }).catch(error => console.error('Offline mode is not ready', error));
-try {
-  const stored = await loadAll();
-  for (const s of Object.keys(data)) stored[s].forEach(i => data[s].set(i.id, i));
-  board = initBoard({ items: data.board, save: (...i) => save('board', ...i), remove: ids => remove('board', ...ids), toast, editText,
-    noteOf(id) { const n = data.notes.get(id); return n && { text: n.text, when: format(n.created, { dateStyle: 'medium', timeStyle: 'short' }) }; },
-    openNote: id => openNote(data.notes.get(id)),
-    savedView: meta('view'), saveView: v => setMeta('view', v) });
-  photo = initPhoto({ toast, savedPhoto: meta('photo'), savedEdits: meta('photoEdits'), keepPhoto: p => setMeta('photo', p), keepEdits: e => setMeta('photoEdits', e),
-    toBoard(picture) { view = 'board'; render(); board.addImage(picture); } });
-  if (!meta('started')) setMeta('started', Date.now());
-  $('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { view = b.dataset.view; render(); } });
-  $('#add').addEventListener('click', () => openTask());
-  $('#mic').addEventListener('click', () => openNote());
-  render();
-  checkAlerts();
-  setInterval(refresh, 60000);
-  setInterval(checkAlerts, 10000);
-  document.addEventListener('click', () => settings().sound && unlock());
-  document.addEventListener('visibilitychange', refresh);
-  navigator.storage?.persist?.().catch(() => {});
-} catch (error) {
-  console.error(error);
-  $('main').replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'The app did not open'), h('p', { class: 'empty' }, 'Close it fully and open it again. Nothing has been deleted. In a Private Browsing tab, storage may be unavailable.')));
+async function start() {
+  try {
+    const stored = await loadAll();
+    for (const s of Object.keys(data)) stored[s].forEach(i => data[s].set(i.id, i));
+    board = initBoard({ items: data.board, save: (...i) => save('board', ...i), remove: ids => remove('board', ...ids), toast, editText,
+      noteOf(id) { const n = data.notes.get(id); return n && { text: n.text, when: format(n.created, { dateStyle: 'medium', timeStyle: 'short' }) }; },
+      openNote: id => openNote(data.notes.get(id)),
+      savedView: meta('view'), saveView: v => setMeta('view', v) });
+    photo = initPhoto({ toast, savedPhoto: meta('photo'), savedEdits: meta('photoEdits'), keepPhoto: p => setMeta('photo', p), keepEdits: e => setMeta('photoEdits', e),
+      toBoard(picture) { view = 'board'; render(); board.addImage(picture); } });
+    if (!meta('started')) setMeta('started', Date.now());
+    $('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { view = b.dataset.view; render(); } });
+    $('#add').addEventListener('click', () => openTask());
+    $('#mic').addEventListener('click', () => openNote());
+    render();
+    checkAlerts();
+    setInterval(refresh, 60000);
+    setInterval(checkAlerts, 10000);
+    document.addEventListener('click', () => settings().sound && unlock());
+    document.addEventListener('visibilitychange', () => (document.hidden ? saveSoon(3e4) : refresh())); // leaving the app is the best moment to save
+    saveSoon(0);
+    navigator.storage?.persist?.().catch(() => {});
+  } catch (error) {
+    console.error(error);
+    $('main').replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'The app did not open'), h('p', { class: 'empty' }, 'Close it fully and open it again. Nothing has been deleted. In a Private Browsing tab, storage may be unavailable.')));
+  }
 }
+start(); // in a function because waiting at the top of a file needs iOS 15

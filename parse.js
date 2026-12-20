@@ -132,8 +132,9 @@ function pieces(text) {
     .replace(/\b([ap])\.\s?m\b\.?(\s+[A-Z])?/g, (_, l, next) => `${l}m${next ? `.${next}` : ''}`) // "5 p.m." is not the end of a sentence
     .replace(new RegExp(`\\b(${DAY}),\\s+(?=(?:the\\s+)?\\d|${MONTH})`, 'gi'), '$1 ')
     .replace(/(\d(?:st|nd|rd|th)?),\s+(?=20\d\d\b)/gi, '$1 ');
-  return tidy.split(/[!?;\n]+|(?<!\b(?:dr|mr|mrs|ms|st|no|vs|rs))\.(?=\s|$)/i).filter(s => s.trim())
-    .map(s => s.split(/(,\s+(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)/i));
+  // "Dr." is not the end of a sentence, so its dot is hidden during the split. (A lookbehind would stop the app opening before iOS 16.4.)
+  return tidy.replace(/\b(dr|mr|mrs|ms|st|no|vs|rs)\.(?=\s|$)/gi, '$1\0').split(/[!?;\n]+|\.(?=\s|$)/).filter(s => s.trim())
+    .map(s => s.replace(/\0/g, '.').split(/(,\s+(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)/i));
 }
 
 // Returns one suggestion per dated thing in the note, or a single undated one when there are no dates.
@@ -145,14 +146,14 @@ export function findTasks(text, now = new Date()) {
     let current = null;
     for (let i = 0; i < parts.length; i += 2) {
       const gap = i ? parts[i - 1] : '', w = look({ text: parts[i] });
-      const previous = current || groups.at(-1);
+      const previous = current || groups[groups.length - 1];
       if (w.dated && !w.title && previous && adds(previous, w)) { previous.text += (gap || ', ') + parts[i]; continue; } // "..., at 5 pm"
       const state = current && look(current);
       if (!current || (state.dated && state.title)) { current = { text: parts[i], sentence, gap }; groups.push(current); }
       else current.text += gap + parts[i];
     }
     // "Call Ravi tomorrow and tell him the plan": words left over at the end belong to the task before.
-    const last = groups.at(-1), before = groups.at(-2);
+    const last = groups[groups.length - 1], before = groups[groups.length - 2];
     if (before && before.sentence === last.sentence && !look(last).dated) { before.text += last.gap + last.text; groups.pop(); }
   });
 

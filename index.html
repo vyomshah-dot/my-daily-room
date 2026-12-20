@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<!-- The browser itself blocks this page from loading or contacting any other website. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; media-src blob:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<!-- The browser itself blocks this page from contacting any website except GitHub, which is used only if you connect it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; media-src blob:; connect-src 'self' https://api.github.com; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>My Daily Room</title>
@@ -121,8 +121,8 @@
   </form>
 </dialog>
 
-<div id="alert" popover="manual" role="alert"></div>
-<div id="toast" popover="manual" role="status"><span></span><button hidden>Undo</button></div>
+<div id="alert" role="alert" hidden></div>
+<div id="toast" role="status" hidden><span></span><button hidden>Undo</button></div>
 <noscript>My Daily Room needs JavaScript.</noscript>
 </body>
 </html>
