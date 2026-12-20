@@ -9,7 +9,7 @@ const PIECES = ['Teaser', 'Trailer', 'Promo', 'Episodic promo', 'Launch promo', 
 const HANDOVER = ['Final export checked (QC)', 'Project file (PSD, AEP or PRPROJ)', 'Fonts', 'Supers text', 'Music and licences', 'Sent to the channel or client'];
 const STATUS_NAMES = { brief: 'Brief', doing: 'In progress', review: 'In review', changes: 'Changes asked', approved: 'Approved', delivered: 'Delivered' };
 const VERDICT_NAMES = { waiting: 'Waiting', approved: 'Approved', changes: 'Changes asked', rejected: 'Not approved' };
-const TABS = [['deliverables', 'Deliverables'], ['shows', 'Show kits'], ['team', 'Team'], ['transfers', 'Files'], ['releases', 'Releases'], ['shoots', 'Shoots'], ['approvals', 'Approvals'], ['ideas', 'Ideas'], ['meetings', 'Meetings'], ['snippets', 'Snippets']];
+const TABS = [['overview', 'Overview'], ['deliverables', 'Deliverables'], ['shows', 'Show kits'], ['team', 'Team'], ['transfers', 'Files'], ['releases', 'Releases'], ['shoots', 'Shoots'], ['approvals', 'Approvals'], ['ideas', 'Ideas'], ['meetings', 'Meetings'], ['snippets', 'Snippets']];
 const SHOOT_LIST = ['Location and permissions booked', 'Camera, lenses and batteries', 'Sound kit', 'Lights', 'Props and wardrobe', 'Script and shot list', 'Call times sent to talent and crew', 'Drives for backup'];
 const REPEATS = [['none', 'Never'], ['daily', 'Every day'], ['weekly', 'Every week']];
 // Episode 3 becomes episode 4, so a weekly promo names itself.
@@ -40,7 +40,7 @@ const longDay = date => toDate(date).toLocaleDateString(undefined, { weekday: 'l
 const daysBetween = (from, to) => Math.round((toDate(to) - toDate(from)) / 864e5);
 
 export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, meta, setMeta, toast, dayText, render, go, share }) {
-  let tab = 'deliverables', show = '', tag = '', day = '';
+  let tab = 'overview', show = '', tag = '', day = '', restored = false;
   const all = kind => [...data.work.values()].filter(w => w.kind === kind);
   const people = () => all('person').sort((a, b) => a.name.localeCompare(b.name));
   const personName = id => data.work.get(id)?.name || '';
@@ -51,7 +51,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
   const isOpen = d => d.status !== 'delivered';
   const late = d => isOpen(d) && d.due && d.due < today();
   const uid = () => crypto.randomUUID();
-  const chip = (label, on, onclick, extra = {}) => h('button', { type: 'button', 'aria-pressed': String(on), onclick, ...extra }, label);
+  const chip = (label, on, onclick, extra = {}, n = 0) => h('button', { type: 'button', 'aria-pressed': String(on), onclick, ...extra }, label, n > 0 && h('b', { class: 'count' }, String(n)));
   const section = (title, rows, cls = '') => rows.length ? [h('h2', { class: cls }, title, h('span', {}, String(rows.length))), h('ul', { class: 'list' }, rows)] : [];
   const row = (main, facts, onclick, { tick, cls = '', side } = {}) => h('li', { class: cls },
     tick || null, h('button', { class: `open${tick ? '' : ' pad'}`, onclick }, h('span', {}, main), facts && h('span', { class: 'meta' }, facts)), side || null);
@@ -409,6 +409,31 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
         kits.length ? h('ul', { class: 'list' }, kits.map(kitRow)) : null,
         loose.length > 0 && h('div', { class: 'banner' }, h('p', {}, `No kit yet for: ${loose.join(', ')}.`), h('div', { class: 'bar' }, loose.slice(0, 4).map(n => h('button', { onclick: () => open('show', { name: n, show: n }) }, `Make ${n} kit`))))];
     },
+    // One screen with what needs you, each tile opening its part.
+    overview() {
+      const t = today(), week = addDays(t, 7), dels = all('deliverable').filter(inShow).filter(isOpen);
+      const lateN = dels.filter(late).length, soon = dels.filter(d => d.due && d.due >= t && d.due <= week).length, noOwner = dels.filter(d => !d.owner).length;
+      const waiting = all('approval').filter(inShow).filter(a => a.verdict === 'waiting'), oldest = waiting.reduce((n, a) => Math.max(n, a.sent ? daysBetween(a.sent, t) : 0), 0);
+      const files = all('transfer').filter(inShow).filter(x => !x.confirmed).length;
+      const rel = all('release').filter(inShow).filter(r => r.date >= t).sort((a, b) => a.date.localeCompare(b.date))[0];
+      const shoot = all('shoot').filter(inShow).filter(s => s.date >= t).sort((a, b) => a.date.localeCompare(b.date))[0];
+      const team = people().map(p => [p, all('deliverable').filter(d => d.owner === p.id && isOpen(d)).length]).sort((a, b) => b[1] - a[1]);
+      const stars = all('idea').filter(inShow).filter(i => i.star).length;
+      const tile = (number, label, to, warn) => h('button', { class: `tile${warn ? ' warn' : ''}`, onclick: () => { tab = to; render(); } }, h('b', {}, String(number)), h('span', {}, label));
+      const line = (label, text, to) => text && h('li', {}, h('button', { class: 'open pad', onclick: () => { tab = to; render(); } }, h('span', {}, text), h('span', { class: 'meta' }, label)));
+      const empty = !data.work.size;
+      return [empty && h('div', { class: 'card' }, h('h2', {}, 'Start here'), h('ol', {},
+          h('li', {}, 'Add your team in Team, one person a line.'), h('li', {}, 'Make a show kit for each show you run.'),
+          h('li', {}, 'Type pieces into Deliverables, like "Meal teaser for Naresh by Friday".')), h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => { tab = 'team'; render(); } }, 'Add your team'))),
+        !empty && h('div', { class: 'tiles' }, tile(lateN, lateN === 1 ? 'piece late' : 'pieces late', 'deliverables', lateN > 0), tile(soon, 'due this week', 'deliverables'),
+          tile(waiting.length, oldest >= 2 ? `waiting for approval, oldest ${oldest} days` : 'waiting for approval', 'approvals', oldest >= 2),
+          tile(files, files === 1 ? 'file handover to confirm' : 'file handovers to confirm', 'transfers', files > 0)),
+        !empty && h('ul', { class: 'list' }, [line('Next release', rel && `${rel.title}, ${dayText(rel.date)} (${until(rel.date)})`, 'releases'),
+          line('Next shoot', shoot && `${shoot.title}, ${dayText(shoot.date)}${shoot.call ? `, call ${shoot.call}` : ''}`, 'shoots'),
+          line('Busiest on the team', team[0]?.[1] > 0 && `${team[0][0].name}: ${team[0][1]} open${team[1] ? `. Least: ${team[team.length - 1][0].name}, ${team[team.length - 1][1]}` : ''}`, 'team'),
+          line('Nobody on it', noOwner > 0 && `${noOwner} open ${noOwner === 1 ? 'piece has' : 'pieces have'} no owner`, 'deliverables'),
+          line('Starred ideas', stars > 0 && `${stars} starred ${stars === 1 ? 'idea' : 'ideas'} waiting to become pieces`, 'ideas')].filter(Boolean))];
+    },
     shoots() {
       const list = all('shoot').filter(inShow).sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999')), t = today();
       const next = list.filter(s => !s.date || s.date >= t), past = list.filter(s => s.date && s.date < t).reverse();
@@ -545,12 +570,18 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     return h('p', { class: 'meta week-line' }, ['Last 7 days:', delivered > 0 && `${delivered} delivered`, lateN && `${lateN} late now`, mins && `${hours(mins)} timed`].filter(Boolean).join(' '));
   }
   function page() {
+    if (!restored) { restored = true; const v = meta('workView'); if (v && TABS.some(([k]) => k === v.tab)) { tab = v.tab; show = v.show || ''; } }
+    const was = meta('workView');
+    if (was?.tab !== tab || (was?.show || '') !== show) setMeta('workView', { tab, show }); // reopens where you left it
     const s = shows();
     if (show && !s.includes(show)) show = '';
     return [h('div', { class: 'top' }, h('h1', {}, 'Work'), h('button', { onclick: () => { const text = summary(); text ? copy(text, 'Status copied. Paste it in a message or mail.') : toast('Nothing to report yet.'); } }, 'Copy status')),
       s.length > 0 && h('div', { class: 'chips shows', role: 'group', 'aria-label': 'Show' }, chip('All shows', !show, () => { show = ''; render(); }), s.map(x => chip(x, show === x, () => { show = show === x ? '' : x; render(); }))),
       timerBar(), weekLine(),
-      h('div', { class: 'tabs', role: 'group', 'aria-label': 'Part' }, TABS.map(([key, label]) => chip(label, tab === key, () => { tab = key; render(); }, { class: 'tab' }))),
+      h('div', { class: 'tabs', role: 'group', 'aria-label': 'Part' }, TABS.map(([key, label]) => {
+        const n = key === 'deliverables' ? all('deliverable').filter(inShow).filter(late).length : key === 'approvals' ? all('approval').filter(inShow).filter(a => a.verdict === 'waiting').length : key === 'transfers' ? all('transfer').filter(inShow).filter(x => !x.confirmed).length : 0;
+        return chip(label, tab === key, () => { tab = key; render(); }, { class: 'tab', 'aria-label': n ? `${label}, ${n} need attention` : label }, n);
+      })),
       ...PAGES[tab]().flat(4)];
   }
 
