@@ -8,7 +8,7 @@ import { initBoard } from './board.js';
 import { initPhoto } from './photo.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 4 (Phase 3, older iPhones and GitHub storage)';
+const VERSION = 'Draft 5 (one-line tasks, search and snooze)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
@@ -88,13 +88,31 @@ function taskRow(t) {
 }
 const section = (title, rows, cls = '') => rows.length ? [h('h2', { class: cls }, title, h('span', {}, String(rows.length))), h('ul', { class: 'list' }, rows)] : [];
 
+const newTask = () => ({ id: crypto.randomUUID(), title: '', notes: '', date: '', time: '', type: 'task', repeat: 'none', priority: 'normal', remind: '', anchorDay: null, created: Date.now(), done: null });
+// One line, like "Call Ravi tomorrow at 5", saved at once. Undo takes it back.
+function quickAdd(text) {
+  if (!text.trim()) return;
+  const added = findTasks(text).filter(t => t.title).map(({ title, date, time, repeat, type }) =>
+    ({ ...newTask(), title, date, time, repeat, type, remind: time ? '0' : '', anchorDay: date ? toDate(date).getDate() : null }));
+  if (!added.length) return toast('Please type what needs doing.');
+  save('tasks', ...added);
+  render();
+  const [t] = added;
+  toast(added.length > 1 ? `${added.length} tasks added` : `Added: ${t.title}${t.date ? `, ${dayText(t.date)}` : ''}${t.time ? ` at ${timeText(t.time)}, with a reminder` : ''}`,
+    () => { remove('tasks', ...added.map(a => a.id)); render(); });
+}
+const quickBar = () => {
+  const box = h('input', { 'aria-label': 'Quick task', placeholder: 'Call Ravi tomorrow at 5', maxlength: '300', autocomplete: 'off', enterkeyhint: 'done' });
+  return h('form', { class: 'quick', onsubmit: e => { e.preventDefault(); quickAdd(box.value); } }, box, h('button', { class: 'primary' }, 'Add'));
+};
+
 const taskSheet = $('#task-sheet'), form = $('#task-sheet form'), fields = form.elements;
 let draft, isNew, confirming, suggestions = [], suggested = 0;
 // With a suggestion (from a note), nothing is saved until "Save task" is tapped.
 function openTask(task, suggestion) {
   isNew = !task;
   confirming = !!suggestion;
-  draft = task ? { ...task } : { id: crypto.randomUUID(), title: '', notes: '', date: '', time: '', type: 'task', repeat: 'none', priority: 'normal', remind: '', anchorDay: null, created: Date.now(), done: null };
+  draft = task ? { ...task } : newTask();
   if (confirming) {
     const { heard, ...found } = suggestion;
     Object.assign(draft, found, { anchorDay: found.date ? toDate(found.date).getDate() : null });
@@ -340,16 +358,19 @@ let onCard = [];
 
 function checkAlerts(silently) {
   if (document.hidden && !silently) return; // it waits until you are back
-  const fresh = newAlerts(data.tasks.values(), alerts());
-  if (!fresh.length) return;
-  setMeta('alerts', trimAlerts([...fresh.map(a => (silently ? { ...a, read: true, hidden: true } : a)), ...alerts()], data.tasks));
+  const fresh = newAlerts(data.tasks.values(), alerts()), again = silently ? [] : alerts().filter(a => a.until && a.until <= Date.now());
+  if (!fresh.length && !again.length) return;
+  const list = alerts().map(a => (again.includes(a) ? { ...a, until: 0 } : a));
+  setMeta('alerts', trimAlerts([...fresh.map(a => (silently ? { ...a, read: true, hidden: true } : a)), ...list], data.tasks));
   if (silently) return;
+  fresh.push(...again.filter(alertTask));
+  if (!fresh.length) return; // a snoozed task was done, moved or deleted meanwhile
   if (!inQuiet(new Date(), settings())) {
     onCard.unshift(...fresh);
     if (settings().sound) play().catch(console.error);
     showCard();
   }
-  if (['today', 'alerts'].includes(view)) render(); else showCounts();
+  if (['today', 'alerts'].includes(view) && !typing()) render(); else showCounts();
 }
 function showCard() {
   const card = $('#alert');
@@ -358,10 +379,18 @@ function showCard() {
   if (!onCard.length || $('dialog[open]')) return; // an open form comes first; the card follows when it closes
   const one = onCard.length === 1 && alertTask(onCard[0]);
   const close = after => () => { if (one) markRead(onCard[0].key); onCard = []; card.hidden = true; after?.(); render(); };
+  const snooze = minutes => () => {
+    const keys = onCard.map(a => a.key);
+    setMeta('alerts', alerts().map(a => (keys.includes(a.key) ? { ...a, until: Date.now() + minutes * 6e4 } : a)));
+    onCard = [];
+    card.hidden = true;
+    render();
+    toast(`It will come back in ${minutes === 60 ? '1 hour' : `${minutes} minutes`}, while the app is open`);
+  };
   card.replaceChildren(h('strong', {}, one ? one.title : `${onCard.length} reminders`),
     h('p', { class: 'meta' }, one ? dueText(one) : onCard.slice(0, 3).map(a => a.title).join(', ') + (onCard.length > 3 ? ' and more' : '')),
     h('div', { class: 'bar' }, ...(one ? [h('button', { class: 'primary', onclick: close(() => toggle(one)) }, 'Done'), h('button', { onclick: close(() => openTask(one)) }, 'Open')]
-      : [h('button', { class: 'primary', onclick: close(() => { view = 'alerts'; }) }, 'See all')]), h('button', { onclick: close() }, 'Close')));
+      : [h('button', { class: 'primary', onclick: close(() => { view = 'alerts'; }) }, 'See all')]), h('button', { onclick: snooze(10) }, '10 min'), h('button', { onclick: snooze(60) }, '1 hour'), h('button', { onclick: close() }, 'Close')));
   showPop(card);
 }
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => setTimeout(showCard)));
@@ -458,8 +487,9 @@ const pages = {
     const hour = new Date().getHours(), g = groupTasks(data.tasks.values()), today = ymd(new Date());
     const notes = [...data.notes.values()].filter(n => ymd(new Date(n.created)) === today).sort(newest);
     return [h('div', { class: 'top' }, h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}`),
-      h('button', { onclick: () => { view = 'alerts'; render(); } }, 'Alerts', unread().length && h('b', { class: 'count' }, String(unread().length)))),
-      h('p', { class: 'meta' }, format(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })), installCard(),
+      h('div', { class: 'bar' }, h('button', { onclick: () => { view = 'search'; query = ''; render(); $('#search input').focus(); } }, 'Search'),
+        h('button', { onclick: () => { view = 'alerts'; render(); } }, 'Alerts', unread().length && h('b', { class: 'count' }, String(unread().length))))),
+      h('p', { class: 'meta' }, format(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })), installCard(), quickBar(),
       backupDue() && h('div', { class: 'banner' }, h('p', {}, 'Time for your weekly backup. If the app is deleted, everything in it goes too.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'))),
       meta('github')?.problem && h('div', { class: 'banner warn' }, h('p', {}, `GitHub copy: ${meta('github').problem}`), h('div', { class: 'bar' }, h('button', { onclick: () => { view = 'more'; render(); } }, 'Open More'))),
@@ -467,6 +497,19 @@ const pages = {
       section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)),
       !g.today.length && h('p', { class: 'empty' }, 'Nothing else due today.'),
       section('Next 7 days', g.week.map(taskRow)), section("Today's notes", notes.map(noteRow))];
+  },
+  search() {
+    const results = h('div'), box = h('input', { type: 'search', class: 'find', value: query, 'aria-label': 'Search tasks and notes', placeholder: 'Search tasks and notes', autocomplete: 'off', enterkeyhint: 'search' });
+    const show = () => {
+      query = box.value;
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean), has = text => words.every(w => text.toLowerCase().includes(w));
+      const tasks = [...data.tasks.values()].filter(t => has(`${t.title} ${t.notes}`)).sort((a, b) => !!a.done - !!b.done || newest(a, b)), notes = [...data.notes.values()].filter(n => has(n.text)).sort(newest);
+      const found = [...section('Tasks', tasks.map(taskRow)), ...section('Notes', notes.map(noteRow))];
+      results.replaceChildren(...(!words.length ? [] : found.length ? found : [h('p', { class: 'empty' }, 'Nothing found.')]));
+    };
+    box.addEventListener('input', show);
+    show();
+    return [h('div', { class: 'top' }, h('h1', {}, 'Search'), h('button', { onclick: () => { view = 'today'; render(); } }, 'Back')), box, results];
   },
   alerts() {
     const list = alerts().filter(a => !a.hidden), left = unread();
@@ -476,7 +519,7 @@ const pages = {
   },
   tasks() {
     const g = groupTasks(data.tasks.values()), done = [...data.tasks.values()].filter(t => t.done).sort((a, b) => b.done - a.done);
-    return [h('h1', {}, 'Tasks'), !data.tasks.size && h('p', { class: 'empty' }, 'No tasks yet. Tap "New task" to add one.'),
+    return [h('h1', {}, 'Tasks'), quickBar(), !data.tasks.size && h('p', { class: 'empty' }, 'No tasks yet. Tap "New task" to add one.'),
       section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)), section('Next 7 days', g.week.map(taskRow)),
       section('Later', g.later.map(taskRow)), section('No date', g.undated.map(taskRow)),
       done.length && h('details', $('#tasks details')?.open ? { open: '' } : {}, h('summary', {}, `Completed (${done.length})`), h('ul', { class: 'list' }, done.map(taskRow)))];
@@ -502,9 +545,12 @@ const pages = {
         h('p', { class: 'hint' }, 'No tracking. Your data leaves this phone only if you connect GitHub, or hand it to another app yourself.'))];
   },
 };
+let query = '';
+// The clock does not redraw a page while you type in it, or your words would vanish.
+const typing = () => !!document.activeElement?.closest('.page input');
 function render() {
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== view;
-  for (const b of document.querySelectorAll('nav button')) b.dataset.view === (view === 'alerts' ? 'today' : view) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  for (const b of document.querySelectorAll('nav button')) b.dataset.view === (['alerts', 'search'].includes(view) ? 'today' : view) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   $('#add').hidden = !['today', 'tasks'].includes(view);
   $('#mic').hidden = !['notes', 'board'].includes(view);
   $('#mic').classList.toggle('raised', view === 'board'); // clear of the board's toolbar
@@ -529,7 +575,7 @@ const refresh = () => {
   if (document.hidden) return;
   checkAlerts();
   saveSoon(3e5); // at most every 5 minutes while you work
-  if (['today', 'tasks'].includes(view)) render(); else showCounts();
+  if (['today', 'tasks'].includes(view) && !typing()) render(); else showCounts();
 };
 
 navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' }).catch(error => console.error('Offline mode is not ready', error));

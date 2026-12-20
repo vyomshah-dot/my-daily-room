@@ -30,6 +30,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .page { height: 100%; overflow-y: auto; overscroll-behavior: contain;
   padding: calc(var(--top) + 18px) calc(var(--right) + 16px) 110px calc(var(--left) + 16px); }
 .page > * { max-width: 720px; margin-left: auto; margin-right: auto; }
+#search h2 { margin-top: 26px; margin-bottom: 8px; }
 .page > h2 { margin-top: 26px; margin-bottom: 8px; display: flex; gap: 8px; align-items: baseline; }
 .page > h2 span { color: var(--soft); font-weight: 400; }
 .page > h2.late { color: var(--bad); }
@@ -51,6 +52,10 @@ nav button { position: relative; }
 #mic.raised { bottom: 80px; }
 
 .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.quick { display: flex; gap: 8px; }
+.page > .quick, .page > .find { margin-top: 14px; }
+.quick input { flex: 1; }
+.quick button { flex: none; }
 .top .count { margin-left: 6px; }
 .top + .list { margin-top: 18px; }
 .list { list-style: none; padding: 0; margin-top: 0; margin-bottom: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
