@@ -65,7 +65,7 @@ export function tone(px, edits) {
 // ---- The screen ----
 export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits, toBoard }) {
   const stage = $('#photo-stage'), frame = $('#photo-frame'), canvas = $('#photo-canvas'), cropBox = $('#crop-box'), file = $('#photo-file');
-  let image = null, edits = { ...NO_EDITS, ...savedEdits }, history = [], panel = 'crop', shape = 'Free', base = null, baseKey = '', ready = null, queued = false;
+  let image = null, edits = { ...NO_EDITS, ...savedEdits }, history = [], panel = 'crop', shape = 'Free', base = null, baseKey = '', ready = null, queued = false, giveBack = null; // giveBack: set while editing a picture that is on the board
 
   const shownSize = () => (edits.turn % 2 ? [image.naturalHeight, image.naturalWidth] : [image.naturalWidth, image.naturalHeight]);
 
@@ -116,6 +116,7 @@ export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits,
     for (const b of document.querySelectorAll('#photo-panels [data-shape]')) b.setAttribute('aria-pressed', b.dataset.shape === shape);
     for (const b of document.querySelectorAll('#photo-panels [data-look]')) b.setAttribute('aria-pressed', b.dataset.look === edits.look);
     for (const r of document.querySelectorAll('#photo-panels input[type=range]')) { r.value = edits[r.name]; r.nextElementSibling.textContent = edits[r.name]; }
+    $('#photo-tools [data-act=board]').textContent = giveBack ? 'Update board' : 'To board';
     $('#photo-tools [data-act=undo]').disabled = !history.length;
     redraw();
   }
@@ -146,8 +147,9 @@ export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits,
       return false;
     }
   }
-  async function open(blob) {
+  async function open(blob, done = null) {
     if (!(await load(blob))) return toast('That photo could not be opened.');
+    giveBack = done;
     edits = { ...NO_EDITS };
     history = [];
     shape = 'Free';
@@ -205,7 +207,7 @@ export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits,
     else if (act === 'undo') { edits = history.pop(); shape = 'Free'; ready = null; keepEdits(edits); render(); }
     else if (act === 'reset') { shape = 'Free'; commit({ ...NO_EDITS }); render(); }
     else if (act === 'save') save();
-    else if (act === 'board') { try { toBoard(await finished()); } catch (error) { console.error(error); toast('The photo could not be added.'); } }
+    else if (act === 'board') { try { (giveBack || toBoard)(await finished()); giveBack = null; } catch (error) { console.error(error); toast('The photo could not be added.'); } }
     else if (act === 'turn') { shape = 'Free'; commit(turnRight(edits)); }
     else if (act === 'flip') commit(flipOver(edits));
     else if (b.dataset.panel) { panel = b.dataset.panel; render(); }
@@ -268,5 +270,5 @@ export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits,
   }));
   new ResizeObserver(redraw).observe(stage);
   if (savedPhoto) load(savedPhoto).then(ok => ok && render()); // carry on where you left off
-  return { render };
+  return { render, openFor: open };
 }

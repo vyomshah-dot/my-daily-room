@@ -8,7 +8,7 @@ import { initBoard } from './board.js';
 import { initPhoto } from './photo.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 5 (one-line tasks, search and snooze)';
+const VERSION = 'Draft 6 (everything joined up)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
@@ -91,7 +91,6 @@ const section = (title, rows, cls = '') => rows.length ? [h('h2', { class: cls }
 const newTask = () => ({ id: crypto.randomUUID(), title: '', notes: '', date: '', time: '', type: 'task', repeat: 'none', priority: 'normal', remind: '', anchorDay: null, created: Date.now(), done: null });
 // One line, like "Call Ravi tomorrow at 5", saved at once. Undo takes it back.
 function quickAdd(text) {
-  if (!text.trim()) return;
   const added = findTasks(text).filter(t => t.title).map(({ title, date, time, repeat, type }) =>
     ({ ...newTask(), title, date, time, repeat, type, remind: time ? '0' : '', anchorDay: date ? toDate(date).getDate() : null }));
   if (!added.length) return toast('Please type what needs doing.');
@@ -102,8 +101,8 @@ function quickAdd(text) {
     () => { remove('tasks', ...added.map(a => a.id)); render(); });
 }
 const quickBar = () => {
-  const box = h('input', { 'aria-label': 'Quick task', placeholder: 'Call Ravi tomorrow at 5', maxlength: '300', autocomplete: 'off', enterkeyhint: 'done' });
-  return h('form', { class: 'quick', onsubmit: e => { e.preventDefault(); quickAdd(box.value); } }, box, h('button', { class: 'primary' }, 'Add'));
+  const box = h('input', { 'aria-label': 'New task. Leave empty and tap Add for the full form.', placeholder: 'New task, like: call Ravi at 5', maxlength: '300', autocomplete: 'off', enterkeyhint: 'done' });
+  return h('form', { class: 'quick', onsubmit: e => { e.preventDefault(); if (box.value.trim()) quickAdd(box.value); else openTask(); } }, box, h('button', { class: 'primary' }, 'Add'));
 };
 
 const taskSheet = $('#task-sheet'), form = $('#task-sheet form'), fields = form.elements;
@@ -115,7 +114,7 @@ function openTask(task, suggestion) {
   draft = task ? { ...task } : newTask();
   if (confirming) {
     const { heard, ...found } = suggestion;
-    Object.assign(draft, found, { anchorDay: found.date ? toDate(found.date).getDate() : null });
+    Object.assign(draft, found, { anchorDay: found.date ? toDate(found.date).getDate() : null, remind: found.time ? '0' : '' });
     $('#task-found').textContent = heard.length ? `Found ${heard.map(w => `“${w}”`).join(', ')}: ${dayText(found.date)}${found.time ? `, ${timeText(found.time)}` : ''}. Please check it.` : 'No date found in this note. Add one if you need it.';
   }
   $('#task-found').hidden = $('#task-skip').hidden = !confirming;
@@ -124,7 +123,8 @@ function openTask(task, suggestion) {
   $('#save-hint').textContent = confirming ? 'Nothing is saved until you tap Save task.' : 'Changes save as you type.';
   $('#task-heading').textContent = confirming ? (suggested > 1 ? `Task ${suggested - suggestions.length} of ${suggested}` : 'Save this task?') : isNew ? 'New task' : 'Edit task';
   $('#task-delete').hidden = isNew;
-  $('#task-calendar').hidden = confirming;
+  $('#task-calendar').hidden = confirming || closedRoute() !== 'calendar';
+  $('#task-more').open = draft.type !== 'task' || draft.priority !== 'normal';
   buildPresets();
   fillTask();
   taskSheet.returnValue = '';
@@ -140,6 +140,8 @@ function fillTask() {
   $('#task-calendar').textContent = !added ? 'Add to iPhone Calendar' : added === calendarKey(draft) ? 'Add to iPhone Calendar again' : 'Calendar has the old version: add again';
 }
 function changeTask(changes) {
+  // The same rule everywhere: giving a time, or choosing the type Reminder, sets a reminder. You can still turn it off.
+  if (!draft.remind && ((changes.time && !draft.time) || changes.type === 'reminder')) changes = { ...changes, remind: '0' };
   Object.assign(draft, changes);
   if (changes.date === '') Object.assign(draft, { time: '', repeat: 'none', remind: '' }); // these need a date
   else if (!draft.date && (draft.time || draft.repeat !== 'none' || draft.remind)) draft.date = ymd(new Date());
@@ -401,11 +403,17 @@ const alertRow = a => {
 };
 const onOff = (label, name) => h('button', { 'aria-pressed': String(settings()[name]), onclick: () => { setSetting({ [name]: !settings()[name] }); render(); } }, `${label}: ${settings()[name] ? 'on' : 'off'}`);
 const timeField = (label, name) => h('label', {}, label, h('input', { type: 'time', value: settings()[name], onchange: e => e.target.value && setSetting({ [name]: e.target.value }) }));
-const alertCard = () => h('div', { class: 'card' }, h('h2', {}, 'Alerts'),
-  h('p', {}, 'While the app is open, reminders pop up with a sound. For when it is closed, use Calendar or Scriptable below.'),
+// How to be reminded while the app is closed. Only the chosen way is used, so nothing reminds you twice.
+const closedRoute = () => settings().closed ?? (meta('widgets') ? 'scriptable' : Object.keys(meta('calendar') || {}).length ? 'calendar' : '');
+const routeButton = (value, label) => h('button', { 'aria-pressed': String(closedRoute() === value), onclick: () => { setSetting({ closed: value }); render(); } }, label);
+const alertCard = () => h('div', { class: 'card', id: 'reminders' }, h('h2', {}, 'Reminders'),
+  h('p', {}, 'While this app is closed, remind me with:'),
+  h('div', { class: 'chips' }, routeButton('calendar', 'iPhone Calendar'), routeButton('scriptable', 'Scriptable'), routeButton('none', 'Nothing')),
+  closedRoute() === 'calendar' ? calendarPart() : h('p', { class: 'hint' }, { scriptable: 'Reminders go along each time you tap Update widgets. Set it up under Widgets below.', none: 'Reminders show only while this app is open.' }[closedRoute()] || 'Calendar is the simplest: nothing to install. Scriptable is a free app that also makes widgets, and handles changed tasks better.'),
+  h('p', {}, 'While it is open, they pop up here:'),
   h('div', { class: 'chips' }, onOff('Sound', 'sound'), onOff('Quiet hours', 'quiet'), h('button', { onclick: () => play().catch(() => toast('The sound could not play.')) }, 'Play sound')),
   settings().quiet && h('div', { class: 'pair' }, timeField('From', 'from'), timeField('Until', 'to')),
-  h('p', { class: 'hint' }, `${settings().quiet ? 'In quiet hours, reminders go to the list with no card or sound. ' : ''}The sound follows the iPhone's silent switch.`));
+  h('p', { class: 'hint' }, `${settings().quiet ? 'In quiet hours, reminders go to the list with no card or sound. ' : ''}The sound follows the iPhone's silent switch.`), badgePart());
 
 // ---- The numbers on the Today button and on the app icon ----
 function showCounts() {
@@ -421,11 +429,9 @@ async function allowBadge() {
   toast(answer === 'granted' ? 'The app icon now shows your count' : 'Not allowed. You can change this in the iPhone Settings, under Notifications.');
   render();
 }
-const badgeCard = () => h('div', { class: 'card' }, h('h2', {}, 'Number on the app icon'),
-  h('p', {}, 'Shows how many tasks are overdue or due today.'),
-  !navigator.setAppBadge || !window.Notification ? h('p', { class: 'hint' }, 'This needs the installed app on a recent iPhone.')
-    : Notification.permission === 'granted' ? h('p', { class: 'hint' }, 'On. It updates while the app is open, so it can be behind until you open it.')
-      : [h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: allowBadge }, 'Show the number')), h('p', { class: 'hint' }, 'The iPhone will ask to allow notifications. It is needed for the number. The app has no server, so it sends none.')]);
+const badgePart = () => (!navigator.setAppBadge || !window.Notification ? null // needs iOS 16.4 and the installed app
+  : Notification.permission === 'granted' ? h('p', { class: 'hint' }, 'The app icon shows how many tasks are overdue or due today. It updates while the app is open.')
+    : h('div', { class: 'bar' }, h('span', {}, 'Number of due tasks on the app icon'), h('button', { onclick: allowBadge }, 'Show the number')));
 
 // ---- iPhone Calendar ----
 async function addToCalendar(tasks) {
@@ -436,11 +442,12 @@ async function addToCalendar(tasks) {
   render();
   toast('Handed over. Check that it is in Calendar.');
 }
-const calendarCard = () => {
+// Reminders that Calendar does not have yet, or has an old version of.
+const calendarBehind = () => upcoming(data.tasks.values()).filter(t => t.remind && (meta('calendar') || {})[t.id] !== calendarKey(t));
+const calendarPart = () => {
   const all = upcoming(data.tasks.values()), was = meta('calendar') || {}, fresh = all.filter(t => was[t.id] !== calendarKey(t));
   const some = fresh.length && fresh.length < all.length;
-  return h('div', { class: 'card' }, h('h2', {}, 'iPhone Calendar'),
-    h('p', {}, all.length ? 'Calendar can remind you while this app is closed.' : 'Tasks with a date can be added here.'),
+  return h('div', { class: 'part' }, !all.length && h('p', { class: 'hint' }, 'Tasks with a date can be added to Calendar here.'),
     all.length && h('div', { class: 'bar' }, some && h('button', { class: 'primary', onclick: () => addToCalendar(fresh) }, `Add ${fresh.length} new or changed`),
       h('button', { class: some ? '' : 'primary', onclick: () => addToCalendar(all) }, `Add all upcoming (${all.length})`)),
     h('details', {}, h('summary', {}, 'How it works'), h('ol', {},
@@ -453,19 +460,20 @@ const calendarCard = () => {
 // ---- Widgets, drawn by the free Scriptable app ----
 let widgetScript = '';
 fetch('widget.js').then(r => r.text()).then(t => { widgetScript = t; }).catch(console.error); // ready early: iPhone only allows copying right on the tap
-const widgetList = () => widgetData({ tasks: data.tasks.values(), notes: data.notes.values(), settings: settings() });
+const widgetList = () => { const list = widgetData({ tasks: data.tasks.values(), notes: data.notes.values(), settings: settings() }); return closedRoute() === 'scriptable' ? list : { ...list, alerts: [] }; };
 // Only a changed task or note makes them old. A new day does not: the widgets work out "overdue" and "tomorrow" themselves.
-const widgetKey = list => JSON.stringify([list.tasks.map(String).sort(), list.note]);
+const widgetKey = list => JSON.stringify([list.tasks.map(String).sort(), list.note, closedRoute() === 'scriptable']);
 const widgetsOld = () => meta('widgets') && meta('widgets') !== widgetKey(widgetList());
 function updateWidgets() {
+  if (!closedRoute()) setSetting({ closed: 'scriptable' }); // with nothing chosen yet, using it chooses it
   const list = widgetList();
   setMeta('widgets', widgetKey(list));
   location.href = WIDGET_LINK + encodeURIComponent(JSON.stringify({ ...list, at: Date.now() }));
   render();
 }
 const copyScript = () => navigator.clipboard.writeText(widgetScript).then(() => toast('Copied. Now paste it into Scriptable.'), () => toast('Could not copy. Please try again.'));
-const widgetCard = () => h('div', { class: 'card' }, h('h2', {}, 'Widgets and closed-app reminders'),
-  h('p', {}, 'The free app Scriptable shows your list on the Home Screen and sends your reminders while this app is closed. Tap after every change.'),
+const widgetCard = () => h('div', { class: 'card' }, h('h2', {}, 'Widgets'),
+  h('p', {}, `The free app Scriptable shows your list on the Home Screen${closedRoute() === 'scriptable' ? ' and sends your reminders' : ''}. Tap after every change.`),
   h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: updateWidgets }, 'Update widgets')),
   h('details', {}, h('summary', {}, 'Set up (once)'), h('ol', {},
     h('li', {}, 'Install the free app Scriptable from the App Store.'),
@@ -474,7 +482,7 @@ const widgetCard = () => h('div', { class: 'card' }, h('h2', {}, 'Widgets and cl
     h('li', {}, 'Come back here and tap Update widgets. Allow notifications if the iPhone asks.'),
     h('li', {}, 'Touch and hold the Home Screen, tap Edit, Add Widget, Scriptable, and pick a size.'),
     h('li', {}, 'Touch and hold the new widget, tap Edit Widget, and set Script to Daily Room. In Parameter, type one word: today, next, week, deadlines, progress or note.'))),
-  h('p', { class: 'hint' }, 'Your list goes straight from this app to Scriptable on this phone. It sets the next 40 reminders, up to 14 for each repeating task. Anyone who can see your screen can read a widget.'));
+  h('p', { class: 'hint' }, 'Your list goes straight from this app to Scriptable on this phone. With Scriptable chosen under Reminders, it sets the next 40, up to 14 for each repeating task. Anyone who can see your screen can read a widget.'));
 
 // ---- Pages ----
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -493,7 +501,9 @@ const pages = {
       backupDue() && h('div', { class: 'banner' }, h('p', {}, 'Time for your weekly backup. If the app is deleted, everything in it goes too.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'))),
       meta('github')?.problem && h('div', { class: 'banner warn' }, h('p', {}, `GitHub copy: ${meta('github').problem}`), h('div', { class: 'bar' }, h('button', { onclick: () => { view = 'more'; render(); } }, 'Open More'))),
-      widgetsOld() && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, 'Your widgets and their reminders use an older list.'), h('button', { onclick: updateWidgets }, 'Update widgets'))),
+      !closedRoute() && upcoming(data.tasks.values()).some(t => t.remind) && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, 'Reminders come only while this app is open.'), h('button', { onclick: () => { view = 'more'; render(); $('#reminders').scrollIntoView(); } }, 'Choose how'))),
+      closedRoute() === 'calendar' && calendarBehind().length > 0 && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, `${calendarBehind().length} new or changed reminders are not in Calendar.${calendarBehind().some(t => (meta('calendar') || {})[t.id]) ? ' For a changed one, delete its old event there first.' : ''}`), h('button', { onclick: () => addToCalendar(calendarBehind()) }, 'Add to Calendar'))),
+      widgetsOld() && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, `Your widgets${closedRoute() === 'scriptable' ? ' and reminders' : ''} use an older list.`), h('button', { onclick: updateWidgets }, 'Update widgets'))),
       section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)),
       !g.today.length && h('p', { class: 'empty' }, 'Nothing else due today.'),
       section('Next 7 days', g.week.map(taskRow)), section("Today's notes", notes.map(noteRow))];
@@ -519,7 +529,7 @@ const pages = {
   },
   tasks() {
     const g = groupTasks(data.tasks.values()), done = [...data.tasks.values()].filter(t => t.done).sort((a, b) => b.done - a.done);
-    return [h('h1', {}, 'Tasks'), quickBar(), !data.tasks.size && h('p', { class: 'empty' }, 'No tasks yet. Tap "New task" to add one.'),
+    return [h('h1', {}, 'Tasks'), quickBar(), !data.tasks.size && h('p', { class: 'empty' }, 'No tasks yet. Type one above, or tap Add for the full form.'),
       section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)), section('Next 7 days', g.week.map(taskRow)),
       section('Later', g.later.map(taskRow)), section('No date', g.undated.map(taskRow)),
       done.length && h('details', $('#tasks details')?.open ? { open: '' } : {}, h('summary', {}, `Completed (${done.length})`), h('ul', { class: 'list' }, done.map(taskRow)))];
@@ -535,12 +545,11 @@ const pages = {
       storage.textContent = `${kept ? 'Protected from automatic clean-up.' : 'Not yet protected from automatic clean-up, so keep backups.'} About ${((size?.usage || 0) / 1048576).toFixed(1)} megabytes used.`;
     }).catch(() => {});
     return [h('h1', {}, 'More'), installCard(),
-      h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
+      alertCard(), githubCard(), h('div', { class: 'card' }, h('h2', {}, 'Backup file'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'), h('button', { onclick: () => picker.click() }, 'Import backup')), picker,
-        h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. The photo open in Photos is not included.')),
-      githubCard(), alertCard(), calendarCard(), widgetCard(), badgeCard(),
-      h('div', { class: 'card' }, h('h2', {}, 'Storage on this device'), storage,
-        h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything. Only a backup can bring it back.')),
+        h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. The photo open in Photos is not included.'),
+        storage, h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything on this phone. Only a backup file or your GitHub copy can bring it back.')),
+      widgetCard(),
       h('div', { class: 'card' }, h('h2', {}, 'About'), h('p', {}, VERSION),
         h('p', { class: 'hint' }, 'No tracking. Your data leaves this phone only if you connect GitHub, or hand it to another app yourself.'))];
   },
@@ -551,7 +560,6 @@ const typing = () => !!document.activeElement?.closest('.page input');
 function render() {
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== view;
   for (const b of document.querySelectorAll('nav button')) b.dataset.view === (['alerts', 'search'].includes(view) ? 'today' : view) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
-  $('#add').hidden = !['today', 'tasks'].includes(view);
   $('#mic').hidden = !['notes', 'board'].includes(view);
   $('#mic').classList.toggle('raised', view === 'board'); // clear of the board's toolbar
   if (view === 'board') board.render();
@@ -592,13 +600,13 @@ async function start() {
     for (const s of Object.keys(data)) stored[s].forEach(i => data[s].set(i.id, i));
     board = initBoard({ items: data.board, save: (...i) => save('board', ...i), remove: ids => remove('board', ...ids), toast, editText,
       noteOf(id) { const n = data.notes.get(id); return n && { text: n.text, when: format(n.created, { dateStyle: 'medium', timeStyle: 'short' }) }; },
-      openNote: id => openNote(data.notes.get(id)),
+      openNote: id => openNote(id ? data.notes.get(id) : undefined),
+      editImage(picture, done) { view = 'photos'; render(); photo.openFor(picture, blob => { view = 'board'; render(); done(blob); }); },
       savedView: meta('view'), saveView: v => setMeta('view', v) });
     photo = initPhoto({ toast, savedPhoto: meta('photo'), savedEdits: meta('photoEdits'), keepPhoto: p => setMeta('photo', p), keepEdits: e => setMeta('photoEdits', e),
       toBoard(picture) { view = 'board'; render(); board.addImage(picture); } });
     if (!meta('started')) setMeta('started', Date.now());
     $('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { view = b.dataset.view; render(); } });
-    $('#add').addEventListener('click', () => openTask());
     $('#mic').addEventListener('click', () => openNote());
     render();
     checkAlerts();

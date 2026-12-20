@@ -82,7 +82,6 @@
     <input id="photo-file" type="file" accept="image/*" hidden>
   </section>
   <section id="more" class="page" hidden></section>
-  <button id="add" hidden>+ New task</button>
   <button id="mic" aria-label="New voice note" hidden><svg><use href="#i-mic"/></svg></button>
 </main>
 
@@ -91,7 +90,6 @@
     <header><h2 id="task-heading">Task</h2><button type="button" id="task-skip">Skip</button><button class="primary" value="save">Done</button></header>
     <p id="task-found" class="banner"></p>
     <label>What needs doing?<input name="title" maxlength="300" autocomplete="off" enterkeyhint="done"></label>
-    <fieldset><legend>Type</legend><div class="chips" id="type-chips"></div></fieldset>
     <fieldset><legend>Due</legend>
       <div class="chips" id="date-presets"></div>
       <div class="chips" id="time-presets"></div>
@@ -103,9 +101,12 @@
       <label>Repeat<select name="repeat">
         <option value="none">Never</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
     </div>
-    <p class="hint">With no time set, reminders count from 9 AM. To be reminded while this app is closed, add the task to Calendar or update your widgets.</p>
-    <label>Priority<select name="priority"><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></label>
+    <p class="hint">With no time set, reminders count from 9 AM.</p>
     <label>Notes<textarea name="notes" rows="4"></textarea></label>
+    <details id="task-more"><summary>Type and priority</summary>
+      <fieldset><legend>Type</legend><div class="chips" id="type-chips"></div></fieldset>
+      <label>Priority<select name="priority"><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></label>
+    </details>
     <p class="hint" id="save-hint"></p>
     <button type="button" id="task-calendar">Add to iPhone Calendar</button>
     <button type="button" id="task-delete" class="danger">Delete task</button>

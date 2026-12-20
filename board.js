@@ -7,7 +7,7 @@ const hasText = item => ['note', 'box', 'circle'].includes(item.kind);
 // A note card shows the note itself (by noteId), so there is only ever one copy of the words.
 const cardHeight = text => Math.min(260, 58 + 24 * text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 15)), 0));
 
-export function initBoard({ items, save, remove, toast, editText, noteOf, openNote, savedView, saveView }) {
+export function initBoard({ items, save, remove, toast, editText, noteOf, openNote, editImage, savedView, saveView }) {
   const canvas = $('#canvas'), world = $('#world'), lines = $('#lines'), hint = $('#board-hint'), file = $('#image-file');
   const els = new Map(), pointers = new Map();
   let view = { x: 0, y: 0, s: 1, ...savedView }, selected = null, gesture = null, arrowMode = false;
@@ -112,7 +112,7 @@ export function initBoard({ items, save, remove, toast, editText, noteOf, openNo
         b.hidden = !hasText(current);
         b.setAttribute('aria-pressed', current.color === Number(b.dataset.color));
       }
-      $('#item-tools [data-act=edit]').hidden = !hasText(current);
+      $('#item-tools [data-act=edit]').hidden = current.kind === 'arrow';
       $('#item-tools [data-act=front]').hidden = current.kind === 'arrow';
     }
     $('#add-tools [data-act=arrow]').setAttribute('aria-pressed', arrowMode);
@@ -169,7 +169,7 @@ export function initBoard({ items, save, remove, toast, editText, noteOf, openNo
     }
   }
 
-  async function addImage(blob) {
+  async function addImage(blob, old) { // with old, the new picture takes its place
     const url = URL.createObjectURL(blob);
     try {
       const img = new Image();
@@ -182,8 +182,16 @@ export function initBoard({ items, save, remove, toast, editText, noteOf, openNo
       ctx.fillStyle = '#fff'; // JPEG has no transparency
       ctx.fillRect(0, 0, c.width, c.height);
       ctx.drawImage(img, 0, 0, c.width, c.height);
+      const src = c.toDataURL('image/jpeg', 0.85);
+      if (items.has(old?.id)) { // a new id, because the GitHub copy sends each picture once, by its id
+        const item = { ...old, id: crypto.randomUUID(), src, h: Math.max(40, old.w * c.height / c.width) };
+        const arrows = [...items.values()].filter(i => i.kind === 'arrow' && [i.a, i.b].includes(old.id)).map(i => ({ ...i, a: i.a === old.id ? item.id : i.a, b: i.b === old.id ? item.id : i.b }));
+        await save(item, ...arrows);
+        remove([old.id]);
+        return select(item.id);
+      }
       const show = Math.min(1, 240 / Math.max(c.width, c.height));
-      add('image', { src: c.toDataURL('image/jpeg', 0.85), w: Math.max(60, c.width * show), h: Math.max(40, c.height * show) });
+      add('image', { src, w: Math.max(60, c.width * show), h: Math.max(40, c.height * show) });
     } catch (error) { console.error(error); toast('That image could not be opened.'); } finally { URL.revokeObjectURL(url); }
   }
 
@@ -293,7 +301,11 @@ export function initBoard({ items, save, remove, toast, editText, noteOf, openNo
     else if (act === 'fit') fit();
     else if (act === 'arrow') { arrowMode = !arrowMode; render(); }
     else if (act === 'image') file.click();
-    else if (act === 'edit') edit(item);
+    else if (act === 'edit' && item.kind === 'image') {
+      const [head, content] = item.src.split(',');
+      editImage(new Blob([Uint8Array.from(atob(content), c => c.charCodeAt(0))], { type: head.slice(5, -7) }), blob => addImage(blob, item));
+    } else if (act === 'edit') edit(item);
+    else if (act === 'note') openNote(); // the same kind of note as in Notes, with its card here
     else if (act === 'delete') removeSelected();
     else if (act === 'front') { item.z = Math.max(...solid().map(i => i.z)) + 1; save(item); render(); }
     else add(act);
