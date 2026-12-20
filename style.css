@@ -230,3 +230,13 @@ input[type=range] { -webkit-appearance: auto; appearance: auto; accent-color: va
 .plain .late { color: var(--bad); }
 #work-sheet header > button:first-child { margin-right: auto; }
 #work-sheet header h2 { margin-right: auto; font-size: 1rem; }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.page > .week { margin-top: 14px; }
+.week button { min-height: 52px; padding: 2px 0; display: grid; place-content: center; gap: 0; font-size: .74rem; border-radius: 10px; }
+.week b { font-size: 1.05rem; }
+.week .busy:not([aria-pressed=true]) { background: var(--tint); }
+.pill { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--ink); margin: 0; }
+.pill input, .check.line input { width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0; -webkit-appearance: auto; appearance: auto; accent-color: var(--accent); }
+.check.line { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 1rem; }
+.check.line > * { margin: 0; }
+.page > .foot { margin-top: 22px; }

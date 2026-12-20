@@ -9,7 +9,7 @@ import { initPhoto } from './photo.js';
 import { initWork } from './work.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 9 (Work room: deliverables, team, releases, approvals, ideas, meetings, snippets, top 3)';
+const VERSION = 'Draft 10 (Work room: file handovers, briefs, versions, week strip, spreadsheet export)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map(), photos: new Map(), work: new Map() };
@@ -661,7 +661,7 @@ async function start() {
       savePhoto: (...p) => put('photos', ...p).catch(error => { failed(error); throw error; }), removePhotos: (...ids) => del('photos', ...ids).catch(failed),
       legacy: { photo: meta('photo'), edits: meta('photoEdits') }, dropLegacy: () => { data.meta.delete('photo'); data.meta.delete('photoEdits'); return del('meta', 'photo', 'photoEdits').catch(failed); },
       toBoard(picture) { view = 'board'; render(); board.addImage(picture); } });
-    work = initWork({ h, data, saveWork, removeWork, saveTasks: (...t) => save('tasks', ...t), newTask, meta, setMeta, toast, dayText, render, go: v => { view = v; render(); } });
+    work = initWork({ h, data, saveWork, removeWork, saveTasks: (...t) => save('tasks', ...t), newTask, meta, setMeta, toast, dayText, render, go: v => { view = v; render(); }, share: handOver });
     if (!meta('started')) setMeta('started', Date.now());
     $('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { view = b.dataset.view; render(); } });
     $('#mic').addEventListener('click', () => openNote());

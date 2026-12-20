@@ -152,7 +152,8 @@ export const makeBackup = (data, now = new Date()) =>
   JSON.stringify({ app: 'my-daily-room', version: data.work ? 3 : 2, exported: now.toISOString(), ...data });
 
 export const WORK = {
-  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet'],
+  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet', 'transfer'],
+  formats: ['16:9', '9:16', '1:1', '4:5'],
   status: ['brief', 'doing', 'review', 'changes', 'approved', 'delivered'],
   verdicts: ['waiting', 'approved', 'changes', 'rejected'],
   groups: ['Supers', 'Captions', 'Hashtags', 'Replies', 'Other'],
@@ -167,13 +168,16 @@ export function cleanWork(w) {
   const need = v => text(v).trim();
   switch (w.kind) {
     case 'deliverable': return need(w.title) && { ...base, title: words(w.title, 200), piece: words(w.piece, 40), owner: words(w.owner, 80), due: realDate(w.due),
-      status: oneOf(WORK.status, w.status, 'brief'), files: words(w.files, 500), notes: words(w.notes), steps: steps(w.steps), done: stamp(w.done) };
+      status: oneOf(WORK.status, w.status, 'brief'), files: words(w.files, 500), notes: words(w.notes), steps: steps(w.steps), done: stamp(w.done),
+      version: Math.max(1, Math.min(999, Math.floor(num(w.version, 1)) || 1)), length: words(w.length, 30), formats: strings(w.formats, 4, 8).filter(f => WORK.formats.includes(f)), refs: words(w.refs, 1000) };
     case 'person': return need(w.name) && { ...base, name: words(w.name, 80), role: words(w.role, 120), notes: words(w.notes) };
     case 'release': return need(w.title) && { ...base, title: words(w.title, 200), date: realDate(w.date), time: realDate(w.date) && realTime(w.time), platform: words(w.platform, 80), notes: words(w.notes) };
     case 'approval': return need(w.what) && { ...base, what: words(w.what, 200), to: words(w.to, 80), sent: realDate(w.sent), verdict: oneOf(WORK.verdicts, w.verdict, 'waiting'), decided: realDate(w.decided), notes: words(w.notes) };
     case 'idea': return need(w.text) && { ...base, text: words(w.text), tags: strings(w.tags, 10, 30), star: w.star === true };
     case 'meeting': return need(w.title) && { ...base, title: words(w.title, 200), date: realDate(w.date), text: words(w.text, 20000), made: strings(w.made, 200, 300) };
     case 'snippet': return need(w.text) && { ...base, title: words(w.title, 80), text: words(w.text, 5000), group: oneOf(WORK.groups, w.group, 'Other'), uses: Math.max(0, Math.floor(num(w.uses))) };
+    case 'transfer': return need(w.what) && { ...base, what: words(w.what, 200), direction: oneOf(['sent', 'received', 'asked'], w.direction, 'sent'), who: words(w.who, 80), via: words(w.via, 60),
+      date: realDate(w.date), where: words(w.where, 500), confirmed: w.confirmed === true };
     default: return null;
   }
 }

@@ -8,7 +8,9 @@ const PIECES = ['Teaser', 'Trailer', 'Promo', 'Episodic promo', 'Launch promo', 
 const HANDOVER = ['Final export checked (QC)', 'Project file (PSD, AEP or PRPROJ)', 'Fonts', 'Supers text', 'Music and licences', 'Sent to the channel or client'];
 const STATUS_NAMES = { brief: 'Brief', doing: 'In progress', review: 'In review', changes: 'Changes asked', approved: 'Approved', delivered: 'Delivered' };
 const VERDICT_NAMES = { waiting: 'Waiting', approved: 'Approved', changes: 'Changes asked', rejected: 'Not approved' };
-const TABS = [['deliverables', 'Deliverables'], ['team', 'Team'], ['releases', 'Releases'], ['approvals', 'Approvals'], ['ideas', 'Ideas'], ['meetings', 'Meetings'], ['snippets', 'Snippets']];
+const TABS = [['deliverables', 'Deliverables'], ['team', 'Team'], ['transfers', 'Files'], ['releases', 'Releases'], ['approvals', 'Approvals'], ['ideas', 'Ideas'], ['meetings', 'Meetings'], ['snippets', 'Snippets']];
+const DIRECTIONS = { sent: 'I sent it', received: 'I received it', asked: 'I asked for it' };
+const VIA = ['WeTransfer', 'Google Drive', 'WhatsApp', 'Mail', 'Hard drive', 'Server', 'Other'];
 const PLATFORMS = ['YouTube', 'Instagram', 'ALTBalaji', 'Kutting', 'TV', 'Facebook', 'Other'];
 
 // A line in meeting notes is an action when it starts like a list item or a to-do, or names someone with @.
@@ -31,8 +33,8 @@ export function readDeliverable(line, { people, shows }, now = new Date()) {
 
 const daysBetween = (from, to) => Math.round((toDate(to) - toDate(from)) / 864e5);
 
-export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, meta, setMeta, toast, dayText, render, go }) {
-  let tab = 'deliverables', show = '', tag = '';
+export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, meta, setMeta, toast, dayText, render, go, share }) {
+  let tab = 'deliverables', show = '', tag = '', day = '';
   const all = kind => [...data.work.values()].filter(w => w.kind === kind);
   const people = () => all('person').sort((a, b) => a.name.localeCompare(b.name));
   const personName = id => data.work.get(id)?.name || '';
@@ -81,7 +83,10 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     deliverable: w => [input('What is it?', 'title', w.title, { maxlength: '200', placeholder: "Like: It's a Meal host teaser" }), showField(w.show),
       h('div', { class: 'pair' }, select('Piece', 'piece', w.piece, [['', 'Pick one'], ...PIECES.map(p => [p, p])]), personField('Who is on it', 'owner', w.owner)),
       h('div', { class: 'pair' }, input('Due', 'due', w.due, { type: 'date' }), select('Status', 'status', w.status, Object.entries(STATUS_NAMES))),
-      stepsField(w.steps), input('Where the files are', 'files', w.files, { maxlength: '500', placeholder: 'Like: Drive > Its a Meal > Teaser v3' }), area('Notes', 'notes', w.notes)],
+      h('div', { class: 'pair' }, input('Version', 'version', String(w.version || 1), { type: 'number', min: '1', max: '999', inputmode: 'numeric' }), input('Length', 'length', w.length, { maxlength: '30', placeholder: 'Like: 30 sec' })),
+      h('fieldset', {}, h('legend', {}, 'Sizes'), h('div', { class: 'chips formats' }, WORK.formats.map(f => h('label', { class: 'pill' },
+        h('input', { type: 'checkbox', name: 'formats', value: f, ...((w.formats || []).includes(f) ? { checked: '' } : {}) }), h('span', {}, f))))),
+      stepsField(w.steps), area('References and specs', 'refs', w.refs, 3), input('Where the files are', 'files', w.files, { maxlength: '500', placeholder: 'Like: Drive > Its a Meal > Teaser v3' }), area('Notes', 'notes', w.notes)],
     person: w => [input('Name', 'name', w.name, { maxlength: '80' }), input('Role and what they handle', 'role', w.role, { maxlength: '120', placeholder: 'Like: motion graphics, lower thirds, end credits' }), area('Notes', 'notes', w.notes),
       ...personLoad(w)],
     release: w => [input('What goes out?', 'title', w.title, { maxlength: '200', placeholder: "Like: It's a Meal episode 1 promo" }), showField(w.show),
@@ -93,11 +98,17 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     idea: w => [area('The idea', 'text', w.text, 6), showField(w.show), input('Tags, separated by commas', 'tags', (w.tags || []).join(', '), { placeholder: 'Like: teaser, funny, launch' })],
     meeting: w => [input('Meeting', 'title', w.title, { maxlength: '200', placeholder: 'Like: Monday promo review' }), showField(w.show), input('Date', 'date', w.date, { type: 'date' }),
       area('Notes. Start a line with - or @name to mark an action.', 'text', w.text, 10)],
+    transfer: w => [input('Which files?', 'what', w.what, { maxlength: '200', placeholder: 'Like: Teaser v3 export and fonts' }), showField(w.show),
+      select('What happened', 'direction', w.direction, Object.entries(DIRECTIONS)),
+      h('div', { class: 'pair' }, input('With whom', 'who', w.who, { list: 'work-people', maxlength: '80' }), input('How', 'via', w.via, { list: 'work-via', maxlength: '60' })),
+      h('datalist', { id: 'work-people' }, people().map(p => h('option', { value: p.name }))), h('datalist', { id: 'work-via' }, VIA.map(v => h('option', { value: v }))),
+      input('Date', 'date', w.date, { type: 'date' }), input('Link or folder', 'where', w.where, { maxlength: '500' }),
+      h('label', { class: 'check line' }, h('input', { type: 'checkbox', name: 'confirmed', ...(w.confirmed ? { checked: '' } : {}) }), h('span', {}, 'Confirmed: it arrived and opens'))],
     snippet: w => [input('Name', 'title', w.title, { maxlength: '80', placeholder: 'Like: Launch caption, Hindi' }), select('Kind', 'group', w.group, WORK.groups.map(g => [g, g])),
       area('Text', 'text', w.text, 8), showField(w.show)],
   };
-  const NAMES = { deliverable: 'deliverable', person: 'team member', release: 'release date', approval: 'approval', idea: 'idea', meeting: 'meeting', snippet: 'snippet' };
-  const required = { deliverable: 'title', person: 'name', release: 'title', approval: 'what', idea: 'text', meeting: 'title', snippet: 'text' };
+  const NAMES = { deliverable: 'deliverable', person: 'team member', release: 'release date', approval: 'approval', idea: 'idea', meeting: 'meeting', snippet: 'snippet', transfer: 'file handover' };
+  const required = { deliverable: 'title', person: 'name', release: 'title', approval: 'what', idea: 'text', meeting: 'title', snippet: 'text', transfer: 'what' };
   function personLoad(w) {
     if (!w.id || !data.work.has(w.id)) return [];
     const mine = all('deliverable').filter(d => d.owner === w.id && isOpen(d)).sort(byDue);
@@ -106,20 +117,25 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
   }
   const EXTRA = {
     deliverable: w => [w.status !== 'delivered' && ['Mark delivered', () => { commit({ status: 'delivered', done: Date.now() }); }],
+      ['Copy brief', () => { const saved = commit({}, true); if (saved) copy(brief(saved), 'Brief copied. Paste it to your editor.'); }],
+      ['New version', () => { const now_ = data.work.get(w.id) || w; commit({ version: (Number(sheet.querySelector('[name=version]').value) || now_.version || 1) + 1, status: 'doing' }); toast('New version started'); }],
+      ['Log a file handover', () => { const saved = commit({}, true); if (!saved) return; sheet.close('cancel'); open('transfer', { what: `${saved.title} v${saved.version}`, show: saved.show, who: personName(saved.owner), date: today() }); }],
       ['Send for approval', () => { commit({ status: 'review' }); const item = { id: uid(), kind: 'approval', what: w.title, show: w.show, to: '', sent: today(), verdict: 'waiting', decided: '', notes: '', created: Date.now() }; save(item); toast('Added to Approvals'); }]],
-    person: w => [['Give them a deliverable', () => { sheet.close('cancel'); open('deliverable', { owner: w.id }); }]],
+    person: w => [['Give them a deliverable', () => { sheet.close('cancel'); open('deliverable', { owner: w.id }); }],
+      data.work.has(w.id) && ['Copy their list', () => copy(personList(w), 'Their list is copied. Paste it in your message to them.')]],
     idea: w => [['Turn into a deliverable', () => { sheet.close('cancel'); open('deliverable', { title: w.text.split('\n')[0].slice(0, 200), show: w.show }); }],
       ['Copy', () => copy(w.text)]],
     meeting: w => [['Make tasks from action lines', () => { const saved = commit({}, true); if (saved) makeTasks(saved); }]],
     snippet: w => [['Copy', () => useSnippet({ ...w, text: sheet.querySelector('[name=text]').value })]],
   };
   const fresh = (kind, preset = {}) => ({ id: uid(), kind, show: show || '', created: Date.now(),
-    ...{ deliverable: { title: '', piece: '', owner: '', due: '', status: 'brief', files: '', notes: '', steps: HANDOVER.map(text => ({ id: uid(), text, done: false })), done: null },
+    ...{ deliverable: { title: '', piece: '', owner: '', due: '', status: 'brief', files: '', notes: '', steps: HANDOVER.map(text => ({ id: uid(), text, done: false })), done: null, version: 1, length: '', formats: [], refs: '' },
       person: { name: '', role: '', notes: '' }, release: { title: '', date: '', time: '', platform: '', notes: '' },
       approval: { what: '', to: '', sent: today(), verdict: 'waiting', decided: '', notes: '' }, idea: { text: '', tags: [], star: false },
-      meeting: { title: '', date: today(), text: '', made: [] }, snippet: { title: '', text: '', group: 'Captions', uses: 0 } }[kind], ...preset });
+      meeting: { title: '', date: today(), text: '', made: [] }, snippet: { title: '', text: '', group: 'Captions', uses: 0 },
+      transfer: { what: '', direction: 'sent', who: '', via: '', date: today(), where: '', confirmed: false } }[kind], ...preset });
   function open(kind, preset, item) {
-    editing = item ? JSON.parse(JSON.stringify(item)) : fresh(kind, preset);
+    editing = item ? { ...fresh(kind), steps: [], ...JSON.parse(JSON.stringify(item)) } : fresh(kind, preset); // an item from an older version gets the newer fields
     const isNew = !item;
     document.querySelector('#work-heading').textContent = `${isNew ? 'New' : 'Edit'} ${NAMES[kind]}`;
     fieldsBox.replaceChildren(...FORMS[kind](editing).flat().filter(Boolean));
@@ -135,6 +151,8 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
   function commit(changes = {}, stay = false) {
     const f = sheet.querySelector('form').elements, item = { ...editing };
     for (const el of f) if (el.name && el.name in item && el.type !== 'checkbox') item[el.name] = el.value;
+    if (item.kind === 'deliverable') { item.version = Math.max(1, Math.min(999, Math.floor(Number(item.version)) || 1)); item.formats = [...f].filter(el => el.name === 'formats' && el.checked).map(el => el.value); }
+    if (item.kind === 'transfer') item.confirmed = !!f.confirmed?.checked;
     if (item.kind === 'idea') item.tags = (f.tags?.value || '').split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean).slice(0, 10);
     if (item.kind === 'release' && !item.date) item.time = '';
     if (item.kind === 'approval' && item.verdict !== 'waiting' && !item.decided) item.decided = today();
@@ -174,6 +192,25 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     toast(`${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'} added to Tasks`);
     render();
   }
+  // A brief for the person doing the piece, from what is on the card.
+  function brief(d) {
+    return [`${d.title}${d.version > 1 ? ` (v${d.version})` : ''}`, d.show && `Show: ${d.show}`, d.piece && `Piece: ${d.piece}`, d.length && `Length: ${d.length}`,
+      d.formats?.length && `Sizes: ${d.formats.join(', ')}`, d.due && `Due: ${dayText(d.due)}`, d.refs && `References and specs:\n${d.refs}`, d.notes && `Notes:\n${d.notes}`,
+      d.steps?.length && `Hand over with it:\n${d.steps.map(s => `- ${s.text}`).join('\n')}`, d.files && `Files: ${d.files}`].filter(Boolean).join('\n');
+  }
+  function personList(p) {
+    const mine = all('deliverable').filter(d => d.owner === p.id && isOpen(d)).sort(byDue);
+    if (!mine.length) return `Hi ${p.name.split(' ')[0]}, nothing is pending on my list for you right now.`;
+    return [`Hi ${p.name.split(' ')[0]}, here is what I have on your plate:`, ...mine.map((d, i) => `${i + 1}. ${d.title}${d.show ? ` (${d.show})` : ''}${d.due ? `, ${late(d) ? 'was due' : 'due'} ${dayText(d.due)}` : ''} · ${STATUS_NAMES[d.status]}`)].join('\n');
+  }
+  // A spreadsheet file of the deliverables you see, for Excel, Numbers or Google Sheets. It goes only where you send it.
+  function exportCsv(list) {
+    const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [['Show', 'Deliverable', 'Piece', 'Version', 'Owner', 'Due', 'Status', 'Handed over', 'Files'],
+      ...list.map(d => [d.show, d.title, d.piece, d.version, personName(d.owner), d.due, STATUS_NAMES[d.status], doneSteps(d), d.files])];
+    const text = '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n'), name = `deliverables-${today()}${show ? `-${show.replace(/[^\w-]+/g, '-')}` : ''}`;
+    share([new File([text], `${name}.csv`, { type: 'text/csv' }), new File([text], `${name}.txt`, { type: 'text/plain' })], 'Export').then(ok => ok && toast(`${list.length} ${list.length === 1 ? "piece" : "pieces"} exported. Open the file in Excel, Numbers or Google Sheets.`));
+  }
   function useSnippet(s) {
     copy(s.text, 'Copied. Paste it where you need it.');
     if (data.work.has(s.id)) save({ ...data.work.get(s.id), uses: (data.work.get(s.id).uses || 0) + 1 });
@@ -185,7 +222,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
   const ago = date => { const n = daysBetween(date, today()); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
   const until = date => { const n = daysBetween(today(), date); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n < 0 ? `${-n} days ago` : `in ${n} days`; };
   function deliverableRow(d) {
-    const facts = [d.piece, personName(d.owner) || 'No owner', !show && d.show, d.due && `${late(d) ? 'Was due' : 'Due'} ${dayText(d.due)}`, STATUS_NAMES[d.status], isOpen(d) && doneSteps(d)].filter(Boolean).join(' · ');
+    const facts = [d.piece, d.version > 1 && `v${d.version}`, personName(d.owner) || 'No owner', !show && d.show, d.due && `${late(d) ? 'Was due' : 'Due'} ${dayText(d.due)}`, STATUS_NAMES[d.status], isOpen(d) && doneSteps(d)].filter(Boolean).join(' · ');
     const tick = h('button', { class: 'tick', 'aria-label': `${isOpen(d) ? 'Mark delivered' : 'Mark not delivered'}: ${d.title}`, onclick: () => {
       const before = d;
       save(isOpen(d) ? { ...d, status: 'delivered', done: Date.now() } : { ...d, status: 'approved', done: null });
@@ -204,6 +241,14 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     deliverables() {
       const list = all('deliverable').filter(inShow), open_ = list.filter(isOpen).sort(byDue), done = list.filter(d => !isOpen(d)).sort((a, b) => (b.done || 0) - (a.done || 0));
       const t = today(), week = addDays(t, 7);
+      // A strip of the next 7 days. Tapping a day shows only that day's pieces.
+      const strip = h('div', { class: 'week', role: 'group', 'aria-label': 'Next 7 days' }, [0, 1, 2, 3, 4, 5, 6].map(i => {
+        const date = addDays(t, i), n = open_.filter(d => d.due === date).length + (i === 0 ? open_.filter(late).length : 0);
+        return h('button', { type: 'button', 'aria-pressed': String(day === date), class: n ? 'busy' : '', 'aria-label': `${dayText(date)}: ${n} due`, onclick: () => { day = day === date ? '' : date; render(); } },
+          h('span', {}, i === 0 ? 'Today' : toDate(date).toLocaleDateString(undefined, { weekday: 'short' })), h('b', {}, String(n)));
+      }));
+      if (day && day < t) day = '';
+      const picked = day && open_.filter(d => d.due === day || (day === t && late(d)));
       return [quick('New piece, like: Meal teaser for Naresh by Friday', 'New deliverable. Leave empty for the full form.', line => {
         if (!line) return open('deliverable');
         const found = readDeliverable(line, { people: people(), shows: shows() });
@@ -213,11 +258,28 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
         toast(`Added: ${item.title}${item.owner ? ` for ${personName(item.owner)}` : ''}${item.due ? `, ${dayText(item.due)}` : ''}`, () => { removeWork(item.id); render(); });
       }),
       !list.length && h('p', { class: 'empty' }, 'Track every piece here: who has it, when it is due, where it stands, and whether the fonts, project files and supers were handed over.'),
+      open_.length > 0 && strip,
+      picked ? [...section(dayText(day), picked.map(deliverableRow)), !picked.length && h('p', { class: 'empty' }, 'Nothing due that day.'), h('div', { class: 'bar' }, h('button', { onclick: () => { day = ''; render(); } }, 'Show all'))] : [
       section('Overdue', open_.filter(late).map(deliverableRow), 'late'),
       section('Due this week', open_.filter(d => d.due && d.due >= t && d.due <= week).map(deliverableRow)),
       section('Later', open_.filter(d => d.due > week).map(deliverableRow)),
       section('No date', open_.filter(d => !d.due).map(deliverableRow)),
-      done.length && h('details', {}, h('summary', {}, `Delivered (${done.length})`), h('ul', { class: 'list' }, done.slice(0, 100).map(deliverableRow)))];
+      done.length && h('details', {}, h('summary', {}, `Delivered (${done.length})`), h('ul', { class: 'list' }, done.slice(0, 100).map(deliverableRow)))],
+      list.length > 0 && h('div', { class: 'bar foot' }, h('button', { onclick: () => exportCsv([...open_, ...done]) }, 'Export as spreadsheet'))];
+    },
+    transfers() {
+      const list = all('transfer').filter(inShow).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created);
+      const pending = list.filter(x => !x.confirmed), settled = list.filter(x => x.confirmed);
+      const tRow = x => {
+        const stale = !x.confirmed && x.date && daysBetween(x.date, today()) >= 1;
+        return h('li', { class: stale ? 'stale' : '' }, h('button', { class: 'open pad', onclick: () => open('transfer', null, x) }, h('span', {}, x.what),
+          h('span', { class: 'meta' }, [{ sent: x.who ? `Sent to ${x.who}` : 'Sent', received: x.who ? `From ${x.who}` : 'Received', asked: x.who ? `Asked ${x.who}` : 'Asked for' }[x.direction],
+            x.via, x.date && ago(x.date), !show && x.show, x.confirmed && 'Confirmed'].filter(Boolean).join(' · '))),
+        !x.confirmed && h('button', { class: 'side', 'aria-label': `Confirm: ${x.what}`, onclick: () => { save({ ...x, confirmed: true }); render(); toast('Confirmed', () => { save(x); render(); }); } }, 'Confirm'));
+      };
+      return [h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => open('transfer') }, 'Log a file handover')),
+        !list.length && h('p', { class: 'empty' }, 'Log every export, PSD, font pack or supers file that goes out or comes in. Anything not confirmed after a day is marked, so nothing is lost between WeTransfer, Drive and WhatsApp.'),
+        section('Waiting to be confirmed', pending.map(tRow)), section('Confirmed', settled.slice(0, 80).map(tRow))];
     },
     team() {
       const list = people(), dels = all('deliverable').filter(isOpen), t = today(), week = addDays(t, 7);
@@ -327,7 +389,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     return [h('div', { class: 'top' }, h('h1', {}, 'Work'), h('button', { onclick: () => { const text = summary(); text ? copy(text, 'Status copied. Paste it in a message or mail.') : toast('Nothing to report yet.'); } }, 'Copy status')),
       s.length > 0 && h('div', { class: 'chips shows', role: 'group', 'aria-label': 'Show' }, chip('All shows', !show, () => { show = ''; render(); }), s.map(x => chip(x, show === x, () => { show = show === x ? '' : x; render(); }))),
       h('div', { class: 'tabs', role: 'group', 'aria-label': 'Part' }, TABS.map(([key, label]) => chip(label, tab === key, () => { tab = key; render(); }, { class: 'tab' }))),
-      ...PAGES[tab]()];
+      ...PAGES[tab]().flat(4)];
   }
 
   // ---- Today: the top 3, and what is due ----
@@ -368,18 +430,21 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     const t = today(), dels = all('deliverable').filter(isOpen), due = dels.filter(d => d.due && d.due <= t).sort(byDue);
     const rel = all('release').filter(r => r.date >= t && r.date <= addDays(t, 2)).sort((a, b) => a.date.localeCompare(b.date));
     const waiting = all('approval').filter(a => a.verdict === 'waiting' && a.sent && daysBetween(a.sent, t) >= 2);
+    const unsure = all('transfer').filter(x => !x.confirmed && x.date && daysBetween(x.date, t) >= 1);
     const goTo = to => () => { tab = to; show = ''; go('work'); };
-    return [section('Pieces due', due.map(deliverableRow), due.some(late) ? 'late' : ''),
+    return [...section('Pieces due', due.map(deliverableRow), due.some(late) ? 'late' : ''),
       rel.length && h('div', { class: 'banner' }, h('p', {}, rel.map(r => `${r.title} goes out ${until(r.date)}${r.platform ? ` on ${r.platform}` : ''}.`).join(' ')),
         h('div', { class: 'bar' }, h('button', { onclick: goTo('releases') }, 'See releases'))),
       waiting.length && h('div', { class: 'banner' }, h('p', {}, `${waiting.length} ${waiting.length === 1 ? 'approval has' : 'approvals have'} waited 2 days or more.`),
-        h('div', { class: 'bar' }, h('button', { onclick: goTo('approvals') }, 'See approvals')))];
+        h('div', { class: 'bar' }, h('button', { onclick: goTo('approvals') }, 'See approvals'))),
+      unsure.length && h('div', { class: 'banner' }, h('p', {}, `${unsure.length} file ${unsure.length === 1 ? 'handover is' : 'handovers are'} not confirmed yet.`),
+        h('div', { class: 'bar' }, h('button', { onclick: goTo('transfers') }, 'See files')))];
   }
   // For search: deliverables, ideas, meetings and snippets that match every word.
   function find(words) {
     const has = s => words.every(w => s.toLowerCase().includes(w));
-    const hits = [...data.work.values()].filter(w => has([w.title, w.text, w.name, w.role, w.what, w.notes, w.show, w.files, (w.tags || []).join(' ')].filter(Boolean).join(' ')));
-    const label = { deliverable: 'Deliverable', person: 'Team', release: 'Release', approval: 'Approval', idea: 'Idea', meeting: 'Meeting', snippet: 'Snippet' };
+    const hits = [...data.work.values()].filter(w => has([w.title, w.text, w.name, w.role, w.what, w.notes, w.show, w.files, w.who, w.via, w.where, w.refs, (w.tags || []).join(' ')].filter(Boolean).join(' ')));
+    const label = { deliverable: 'Deliverable', person: 'Team', release: 'Release', approval: 'Approval', idea: 'Idea', meeting: 'Meeting', snippet: 'Snippet', transfer: 'File handover' };
     return hits.slice(0, 50).map(w => row(w.title || w.name || w.what || w.text.slice(0, 80), [label[w.kind], w.show].filter(Boolean).join(' · '), () => open(w.kind, null, w)));
   }
   return { page, focusCard, todayParts, find, summary, open };
