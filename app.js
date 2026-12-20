@@ -1,10 +1,12 @@
-import { addDays, groupTasks, makeBackup, nextDue, readBackup, toDate, TYPES, WIDGET_LINK, widgetData, ymd } from './logic.js';
+import { addDays, alertKey, groupTasks, inQuiet, makeBackup, newAlerts, nextDue, readBackup, toDate, trimAlerts, TYPES, WIDGET_LINK, widgetData, ymd } from './logic.js';
+import { calendarFile, calendarKey, upcoming } from './calendar.js';
+import { play, unlock } from './chime.js';
 import { del, loadAll, put, replaceAll } from './db.js';
 import { findTasks } from './parse.js';
 import { initBoard } from './board.js';
 import { initPhoto } from './photo.js';
 
-const VERSION = 'Draft 3 (Phase 2, widgets and photos)';
+const VERSION = 'Draft 4 (Phase 3: alerts, calendar and badge)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
@@ -26,7 +28,12 @@ const failed = error => {
   console.error(error);
   toast(error?.name === 'QuotaExceededError' ? 'NOT SAVED: this device is out of space. Export a backup now.' : 'NOT SAVED: storage failed. Export a backup, then reopen the app.', null, 20000);
 };
-const save = (store, ...items) => { items.forEach(i => data[store].set(i.id, i)); return put(store, ...items).catch(failed); };
+const save = (store, ...items) => {
+  if (store === 'tasks') checkAlerts(); // anything already due still alerts
+  items.forEach(i => data[store].set(i.id, i));
+  if (store === 'tasks') checkAlerts(true); // a reminder set for a moment that has passed stays quiet
+  return put(store, ...items).catch(failed);
+};
 const remove = (store, ...ids) => { ids.forEach(id => data[store].delete(id)); return del(store, ...ids).catch(failed); };
 const setMeta = (id, value) => save('meta', { id, value });
 const meta = id => data.meta.get(id)?.value;
@@ -53,6 +60,7 @@ function dayText(date) {
   if (date === addDays(today, -1)) return 'Yesterday';
   return format(toDate(date), { weekday: 'short', day: 'numeric', month: 'short', ...(date.slice(0, 4) !== today.slice(0, 4) && { year: 'numeric' }) });
 }
+const dueText = t => `Due ${dayText(t.date)}${t.time ? `, ${timeText(t.time)}` : ''}`;
 const capital = s => s[0].toUpperCase() + s.slice(1);
 
 // ---- Tasks ----
@@ -96,6 +104,7 @@ function openTask(task, suggestion) {
   $('#save-hint').textContent = confirming ? 'Nothing is saved until you tap Save task.' : 'Changes save as you type.';
   $('#task-heading').textContent = confirming ? (suggested > 1 ? `Task ${suggested - suggestions.length} of ${suggested}` : 'Save this task?') : isNew ? 'New task' : 'Edit task';
   $('#task-delete').hidden = isNew;
+  $('#task-calendar').hidden = confirming;
   buildPresets();
   fillTask();
   taskSheet.returnValue = '';
@@ -106,6 +115,9 @@ function openTask(task, suggestion) {
 function fillTask() {
   for (const f of ['title', 'date', 'time', 'remind', 'repeat', 'priority', 'notes']) if (fields[f].value !== draft[f]) fields[f].value = draft[f];
   for (const b of form.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', draft[b.dataset.set] === b.value);
+  const added = draft.date && (meta('calendar') || {})[draft.id];
+  $('#task-calendar').disabled = !draft.date || !draft.title.trim();
+  $('#task-calendar').textContent = !added ? 'Add to iPhone Calendar' : added === calendarKey(draft) ? 'Add to iPhone Calendar again' : 'Calendar has the old version: add again';
 }
 function changeTask(changes) {
   Object.assign(draft, changes);
@@ -122,6 +134,7 @@ form.addEventListener('input', e => { if (e.target.name) changeTask({ [e.target.
 form.addEventListener('click', e => { const b = e.target.closest('[data-set]'); if (b) changeTask({ [b.dataset.set]: b.value }); });
 function nextSuggestion() { if (suggestions.length) openTask(null, suggestions.shift()); }
 $('#task-skip').addEventListener('click', () => taskSheet.close('skip'));
+$('#task-calendar').addEventListener('click', async () => { await addToCalendar([data.tasks.get(draft.id)]); fillTask(); });
 taskSheet.addEventListener('close', () => {
   if (confirming) {
     if (taskSheet.returnValue === 'save') { save('tasks', { ...draft, title: draft.title.trim() }); toast('Task saved'); }
@@ -203,11 +216,8 @@ const noteRow = n => h('li', { class: 'note' }, h('button', { class: 'open', onc
 // ---- Backup ----
 const hasData = () => data.tasks.size + data.notes.size + data.board.size > 0;
 const backupDue = () => hasData() && Date.now() - Math.max(meta('backup') || 0, meta('started') || 0) > WEEK;
-async function exportBackup() {
-  const json = makeBackup({ tasks: [...data.tasks.values()], notes: [...data.notes.values()], board: [...data.board.values()] });
-  const name = `my-daily-room-${ymd(new Date())}`;
-  // Some Safari versions may refuse to share .json, so the same content is offered as .txt. Import reads both.
-  const files = [new File([json], `${name}.json`, { type: 'application/json' }), new File([json], `${name}.txt`, { type: 'text/plain' })];
+// Hands a file to the iPhone's share sheet, or downloads it on a computer. Several versions of one file can be offered.
+async function handOver(files, what) {
   const file = matchMedia('(pointer: coarse)').matches && files.find(f => navigator.canShare?.({ files: [f] }));
   try {
     if (file) await navigator.share({ files: [file] });
@@ -216,9 +226,18 @@ async function exportBackup() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     }
+    return true;
   } catch (error) {
-    return toast(error.name === 'AbortError' ? 'Backup cancelled' : 'Backup failed. Please try again.');
+    toast(error.name === 'AbortError' ? `${what} cancelled` : `${what} failed. Please try again.`);
+    return false;
   }
+}
+async function exportBackup() {
+  const json = makeBackup({ tasks: [...data.tasks.values()], notes: [...data.notes.values()], board: [...data.board.values()] });
+  const name = `my-daily-room-${ymd(new Date())}`;
+  // Some Safari versions may refuse to share .json, so the same content is offered as .txt. Import reads both.
+  const files = [new File([json], `${name}.json`, { type: 'application/json' }), new File([json], `${name}.txt`, { type: 'text/plain' })];
+  if (!await handOver(files, 'Backup')) return;
   await setMeta('backup', Date.now());
   render();
   toast('Backup handed over. Check that it is in Files.');
@@ -233,15 +252,109 @@ async function importBackup(file) {
   try { await replaceAll(backup); } catch (error) { console.error(error); return toast('Import failed. Nothing was changed.'); }
   for (const s of ['tasks', 'notes', 'board']) { data[s].clear(); backup[s].forEach(i => data[s].set(i.id, i)); }
   if (made) setMeta('backup', Math.min(made, Date.now()));
+  checkAlerts(true);
   board.reset();
   render();
   toast('Backup restored');
 }
 
+// ---- Alerts: a list, a pop-up card and a sound while the app is open ----
+const alerts = () => meta('alerts') || [];
+const settings = () => ({ sound: true, quiet: false, from: '22:00', to: '07:00', ...meta('settings') });
+const setSetting = changes => setMeta('settings', { ...settings(), ...changes });
+// The task an alert is about, unless it has since been done, moved or deleted.
+const alertTask = a => { const t = data.tasks.get(a.task); return t && !t.done && alertKey(t) === a.key ? t : null; };
+const unread = () => alerts().filter(a => !a.read && alertTask(a));
+const markRead = (...keys) => setMeta('alerts', alerts().map(a => (keys.includes(a.key) ? { ...a, read: true } : a)));
+let onCard = [];
+
+function checkAlerts(silently) {
+  if (document.hidden && !silently) return; // it waits until you are back
+  const fresh = newAlerts(data.tasks.values(), alerts());
+  if (!fresh.length) return;
+  setMeta('alerts', trimAlerts([...fresh.map(a => (silently ? { ...a, read: true, hidden: true } : a)), ...alerts()], data.tasks));
+  if (silently) return;
+  if (!inQuiet(new Date(), settings())) {
+    onCard.unshift(...fresh);
+    if (settings().sound) play().catch(console.error);
+    showCard();
+  }
+  if (['today', 'alerts'].includes(view)) render(); else showCounts();
+}
+function showCard() {
+  const card = $('#alert');
+  onCard = onCard.filter(a => alertTask(a) && alerts().some(b => b.key === a.key && !b.read));
+  if (card.matches(':popover-open')) card.hidePopover();
+  if (!onCard.length || $('dialog[open]')) return; // an open form comes first; the card follows when it closes
+  const one = onCard.length === 1 && alertTask(onCard[0]);
+  const close = after => () => { if (one) markRead(onCard[0].key); onCard = []; card.hidePopover(); after?.(); render(); };
+  card.replaceChildren(h('strong', {}, one ? one.title : `${onCard.length} reminders`),
+    h('p', { class: 'meta' }, one ? dueText(one) : onCard.slice(0, 3).map(a => a.title).join(', ') + (onCard.length > 3 ? ' and more' : '')),
+    h('div', { class: 'bar' }, ...(one ? [h('button', { class: 'primary', onclick: close(() => toggle(one)) }, 'Done'), h('button', { onclick: close(() => openTask(one)) }, 'Open')]
+      : [h('button', { class: 'primary', onclick: close(() => { view = 'alerts'; }) }, 'See all')]), h('button', { onclick: close() }, 'Close')));
+  card.showPopover();
+}
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => setTimeout(showCard)));
+const alertRow = a => {
+  const t = alertTask(a), open = () => { markRead(a.key); render(); if (data.tasks.has(a.task)) openTask(data.tasks.get(a.task)); };
+  return h('li', { class: `alert ${t && !a.read ? 'unread' : ''}` }, h('button', { class: 'open', onclick: open },
+    h('span', {}, t?.title || a.title), h('span', { class: 'meta' }, `${format(a.at, { dateStyle: 'medium', timeStyle: 'short' })} · ${t ? dueText(t) : 'done, changed or deleted'}`)));
+};
+const onOff = (label, name) => h('button', { 'aria-pressed': String(settings()[name]), onclick: () => { setSetting({ [name]: !settings()[name] }); render(); } }, `${label}: ${settings()[name] ? 'on' : 'off'}`);
+const timeField = (label, name) => h('label', {}, label, h('input', { type: 'time', value: settings()[name], onchange: e => e.target.value && setSetting({ [name]: e.target.value }) }));
+const alertCard = () => h('div', { class: 'card' }, h('h2', {}, 'Alerts'),
+  h('p', {}, 'While the app is open, reminders pop up with a sound. For when it is closed, use Calendar or Scriptable below.'),
+  h('div', { class: 'chips' }, onOff('Sound', 'sound'), onOff('Quiet hours', 'quiet'), h('button', { onclick: () => play().catch(() => toast('The sound could not play.')) }, 'Play sound')),
+  settings().quiet && h('div', { class: 'pair' }, timeField('From', 'from'), timeField('Until', 'to')),
+  h('p', { class: 'hint' }, `${settings().quiet ? 'In quiet hours, reminders go to the list with no card or sound. ' : ''}The sound follows the iPhone's silent switch.`));
+
+// ---- The numbers on the Today button and on the app icon ----
+function showCounts() {
+  const n = unread().length, g = groupTasks(data.tasks.values());
+  $('#unread').hidden = !n;
+  $('#unread').textContent = n;
+  $('[data-view=today]').setAttribute('aria-label', n ? `Today, ${n} unread ${n === 1 ? 'alert' : 'alerts'}` : 'Today');
+  navigator.setAppBadge?.(g.overdue.length + g.today.length).catch(() => {}); // zero clears it
+}
+// iPhone shows the number only once notifications are allowed, and only for the installed app.
+async function allowBadge() {
+  const answer = await Notification.requestPermission();
+  toast(answer === 'granted' ? 'The app icon now shows your count' : 'Not allowed. You can change this in the iPhone Settings, under Notifications.');
+  render();
+}
+const badgeCard = () => h('div', { class: 'card' }, h('h2', {}, 'Number on the app icon'),
+  h('p', {}, 'Shows how many tasks are overdue or due today.'),
+  !navigator.setAppBadge || !window.Notification ? h('p', { class: 'hint' }, 'This needs the installed app on a recent iPhone.')
+    : Notification.permission === 'granted' ? h('p', { class: 'hint' }, 'On. It updates while the app is open, so it can be behind until you open it.')
+      : [h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: allowBadge }, 'Show the number')), h('p', { class: 'hint' }, 'The iPhone will ask to allow notifications. It is needed for the number. The app has no server, so it sends none.')]);
+
+// ---- iPhone Calendar ----
+async function addToCalendar(tasks) {
+  const text = calendarFile(tasks), file = type => new File([text], 'my-daily-room.ics', { type });
+  if (!await handOver([file('text/calendar'), file('text/plain')], 'Calendar')) return;
+  const kept = Object.entries(meta('calendar') || {}).filter(([id]) => data.tasks.has(id));
+  await setMeta('calendar', Object.fromEntries([...kept, ...tasks.map(t => [t.id, calendarKey(t)])]));
+  render();
+  toast('Handed over. Check that it is in Calendar.');
+}
+const calendarCard = () => {
+  const all = upcoming(data.tasks.values()), was = meta('calendar') || {}, fresh = all.filter(t => was[t.id] !== calendarKey(t));
+  const some = fresh.length && fresh.length < all.length;
+  return h('div', { class: 'card' }, h('h2', {}, 'iPhone Calendar'),
+    h('p', {}, all.length ? 'Calendar can remind you while this app is closed.' : 'Tasks with a date can be added here.'),
+    all.length && h('div', { class: 'bar' }, some && h('button', { class: 'primary', onclick: () => addToCalendar(fresh) }, `Add ${fresh.length} new or changed`),
+      h('button', { class: some ? '' : 'primary', onclick: () => addToCalendar(all) }, `Add all upcoming (${all.length})`)),
+    h('details', {}, h('summary', {}, 'How it works'), h('ol', {},
+      h('li', {}, 'In the share sheet, choose Calendar. If it is not there, choose Save to Files, open the Files app and tap the file.'),
+      h('li', {}, 'Tap Add All, then pick a calendar. Pick a Google one to see the events in Google Calendar too.'),
+      h('li', {}, 'If you changed a task you added before, delete its old event in Calendar first. The iPhone may ignore or repeat a second copy.'))),
+    h('p', { class: 'hint' }, 'Calendar keeps its own copy. Ticking or deleting a task here does not remove its event.'));
+};
+
 // ---- Widgets, drawn by the free Scriptable app ----
 let widgetScript = '';
 fetch('widget.js').then(r => r.text()).then(t => { widgetScript = t; }).catch(console.error); // ready early: iPhone only allows copying right on the tap
-const widgetList = () => widgetData({ tasks: data.tasks.values(), notes: data.notes.values() });
+const widgetList = () => widgetData({ tasks: data.tasks.values(), notes: data.notes.values(), settings: settings() });
 // Only a changed task or note makes them old. A new day does not: the widgets work out "overdue" and "tomorrow" themselves.
 const widgetKey = list => JSON.stringify([list.tasks.map(String).sort(), list.note]);
 const widgetsOld = () => meta('widgets') && meta('widgets') !== widgetKey(widgetList());
@@ -252,17 +365,17 @@ function updateWidgets() {
   render();
 }
 const copyScript = () => navigator.clipboard.writeText(widgetScript).then(() => toast('Copied. Now paste it into Scriptable.'), () => toast('Could not copy. Please try again.'));
-const widgetCard = () => h('div', { class: 'card' }, h('h2', {}, 'Widgets'),
-  h('p', {}, 'Tap after changes to show your latest list on the Home Screen and Lock Screen.'),
+const widgetCard = () => h('div', { class: 'card' }, h('h2', {}, 'Widgets and closed-app reminders'),
+  h('p', {}, 'The free app Scriptable shows your list on the Home Screen and sends your reminders while this app is closed. Tap after every change.'),
   h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: updateWidgets }, 'Update widgets')),
   h('details', {}, h('summary', {}, 'Set up (once)'), h('ol', {},
     h('li', {}, 'Install the free app Scriptable from the App Store.'),
     h('li', {}, h('button', { onclick: copyScript }, 'Copy widget script')),
     h('li', {}, h('a', { href: 'scriptable:///add' }, 'Open a new script in Scriptable'), ', paste, and name it exactly Daily Room.'),
-    h('li', {}, 'Come back here and tap Update widgets.'),
+    h('li', {}, 'Come back here and tap Update widgets. Allow notifications if the iPhone asks.'),
     h('li', {}, 'Touch and hold the Home Screen, tap Edit, Add Widget, Scriptable, and pick a size.'),
     h('li', {}, 'Touch and hold the new widget, tap Edit Widget, and set Script to Daily Room. In Parameter, type one word: today, next, week, deadlines, progress or note.'))),
-  h('p', { class: 'hint' }, 'Your list goes straight from this app to Scriptable on this phone. Anyone who can see your screen can read a widget.'));
+  h('p', { class: 'hint' }, 'Your list goes straight from this app to Scriptable on this phone. It sets the next 40 reminders, up to 14 for each repeating task. Anyone who can see your screen can read a widget.'));
 
 // ---- Pages ----
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -274,14 +387,21 @@ const pages = {
   today() {
     const hour = new Date().getHours(), g = groupTasks(data.tasks.values()), today = ymd(new Date());
     const notes = [...data.notes.values()].filter(n => ymd(new Date(n.created)) === today).sort(newest);
-    return [h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}`),
+    return [h('div', { class: 'top' }, h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}`),
+      h('button', { onclick: () => { view = 'alerts'; render(); } }, 'Alerts', unread().length && h('b', { class: 'count' }, String(unread().length)))),
       h('p', { class: 'meta' }, format(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })), installCard(),
       backupDue() && h('div', { class: 'banner' }, h('p', {}, 'Time for your weekly backup. If the app is deleted, everything in it goes too.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'))),
-      widgetsOld() && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, 'Your widgets show an older list.'), h('button', { onclick: updateWidgets }, 'Update widgets'))),
+      widgetsOld() && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, 'Your widgets and their reminders use an older list.'), h('button', { onclick: updateWidgets }, 'Update widgets'))),
       section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)),
       !g.today.length && h('p', { class: 'empty' }, 'Nothing else due today.'),
       section('Next 7 days', g.week.map(taskRow)), section("Today's notes", notes.map(noteRow))];
+  },
+  alerts() {
+    const list = alerts().filter(a => !a.hidden), left = unread();
+    return [h('div', { class: 'top' }, h('h1', {}, 'Alerts'), h('button', { onclick: () => { view = 'today'; render(); } }, 'Back')),
+      left.length && h('div', { class: 'bar' }, h('button', { onclick: () => { markRead(...left.map(a => a.key)); render(); } }, 'Mark all read')),
+      list.length ? h('ul', { class: 'list' }, list.map(alertRow)) : h('p', { class: 'empty' }, 'No alerts yet. Set "Remind me" on a task and it will show here when the time comes.')];
   },
   tasks() {
     const g = groupTasks(data.tasks.values()), done = [...data.tasks.values()].filter(t => t.done).sort((a, b) => b.done - a.done);
@@ -304,22 +424,23 @@ const pages = {
       h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'), h('button', { onclick: () => picker.click() }, 'Import backup')), picker,
         h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. The photo open in Photos is not included.')),
-      widgetCard(),
+      alertCard(), calendarCard(), widgetCard(), badgeCard(),
       h('div', { class: 'card' }, h('h2', {}, 'Storage on this device'), storage,
         h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything. Only a backup can bring it back.')),
       h('div', { class: 'card' }, h('h2', {}, 'About'), h('p', {}, VERSION),
-        h('p', { class: 'hint' }, 'No account, no server, no tracking. Reminders come in Phase 3.'))];
+        h('p', { class: 'hint' }, 'No account, no server, no tracking.'))];
   },
 };
 function render() {
   for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== view;
-  for (const b of document.querySelectorAll('nav button')) b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  for (const b of document.querySelectorAll('nav button')) b.dataset.view === (view === 'alerts' ? 'today' : view) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   $('#add').hidden = !['today', 'tasks'].includes(view);
   $('#mic').hidden = !['notes', 'board'].includes(view);
   $('#mic').classList.toggle('raised', view === 'board'); // clear of the board's toolbar
   if (view === 'board') board.render();
   else if (view === 'photos') photo.render();
   else $(`#${view}`).replaceChildren(...pages[view]().flat().filter(Boolean));
+  showCounts();
 }
 
 // ---- Start ----
@@ -333,7 +454,11 @@ visualViewport.addEventListener('scroll', fitSheets);
 fitSheets();
 
 // Keeps "overdue" and "today" right as time passes or the app is reopened.
-const refresh = () => { if (!document.hidden && ['today', 'tasks'].includes(view)) render(); };
+const refresh = () => {
+  if (document.hidden) return;
+  checkAlerts();
+  if (['today', 'tasks'].includes(view)) render(); else showCounts();
+};
 
 navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' }).catch(error => console.error('Offline mode is not ready', error));
 try {
@@ -350,7 +475,10 @@ try {
   $('#add').addEventListener('click', () => openTask());
   $('#mic').addEventListener('click', () => openNote());
   render();
+  checkAlerts();
   setInterval(refresh, 60000);
+  setInterval(checkAlerts, 10000);
+  document.addEventListener('click', () => settings().sound && unlock());
   document.addEventListener('visibilitychange', refresh);
   navigator.storage?.persist?.().catch(() => {});
 } catch (error) {

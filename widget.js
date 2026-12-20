@@ -1,4 +1,5 @@
 // My Daily Room widgets, for the free app Scriptable. Name this script exactly: Daily Room
+// It also sends the reminders you chose, even while My Daily Room is closed. Run it from the app again after changes.
 // It has no internet code. It only shows the last copy of your list that My Daily Room handed over on this phone.
 // Widget parameter (touch and hold a widget, Edit Widget): today, next, week, deadlines, progress or note.
 
@@ -212,6 +213,24 @@ function build(view, family) {
   return w;
 }
 
+// Replaces every reminder set by an earlier handover, so none arrive twice. alerts are [place in tasks, when, due, silent], in minutes.
+async function setReminders(data) {
+  const old = (await Notification.allPending()).map(n => n.identifier).filter(i => i.startsWith('daily-room-'));
+  await Notification.removePending(old);
+  for (const [i, [place, at, due, silent]] of (data.alerts || []).entries()) {
+    if (at * 6e4 <= Date.now()) continue;
+    const [title, , time] = data.tasks[place], day = { weekday: 'short', day: 'numeric', month: 'short' }, n = new Notification();
+    n.identifier = `daily-room-${i}`;
+    n.title = title;
+    n.body = `Due ${new Date(due * 6e4).toLocaleString([], time ? { ...day, hour: 'numeric', minute: '2-digit' } : day)}`;
+    n.sound = silent ? null : 'default';
+    n.threadIdentifier = 'daily-room';
+    n.openURL = URLScheme.forRunningScript();
+    n.setTriggerDate(new Date(at * 6e4));
+    await n.schedule();
+  }
+}
+
 async function say(title, message) {
   const a = new Alert();
   a.title = title;
@@ -225,10 +244,10 @@ if (config.runsInWidget) {
   Script.setWidget(build(VIEWS.includes(asked) ? asked : 'today', config.widgetFamily || 'small'));
 } else {
   const sent = args.queryParameters.data;
-  let ok = true;
+  let ok = true, data;
   if (sent) {
     try {
-      const data = JSON.parse(sent);
+      data = JSON.parse(sent);
       if (data.v !== 1 || !Array.isArray(data.tasks)) throw new Error('not a list');
       sort(data); // proves it can be read before it replaces the last good copy
       fm.writeString(path, sent);
@@ -236,6 +255,9 @@ if (config.runsInWidget) {
       ok = false;
       await say('Widgets not updated', `The list could not be read. Your app is not affected. (${error.message})`);
     }
+  }
+  if (ok && data) {
+    try { await setReminders(data); } catch (error) { await say('Reminders not set', `Your widgets are up to date. Check that Scriptable may send notifications. (${error.message})`); }
   }
   if (ok) await build('today', 'large').presentLarge(); // shows the list, so you can see what the widgets now have
 }

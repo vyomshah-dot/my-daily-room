@@ -56,15 +56,53 @@ export function groupTasks(tasks, now = new Date()) {
   return groups;
 }
 
+// ---- Reminders ----
+// A task with no time counts from 9 AM on its day.
+export const remindAt = t => (t.remind && t.date ? new Date(+toDate(t.date, t.time || '09:00') - t.remind * 6e4) : null);
+export const alertKey = t => [t.id, t.date, t.time, t.remind].join('|');
+// Reminders whose moment has come and that are not in the alerts list yet, newest first.
+export function newAlerts(tasks, list, now = new Date()) {
+  const known = new Set(list.map(a => a.key));
+  return [...tasks].filter(t => !t.done && remindAt(t) && remindAt(t) <= now && !known.has(alertKey(t)))
+    .map(t => ({ key: alertKey(t), task: t.id, title: t.title, at: +remindAt(t), read: false })).sort((a, b) => b.at - a.at);
+}
+// Keeps the last 100, plus any that still belong to a task, or that reminder would come again.
+export const trimAlerts = (list, tasks) => list.filter((a, i) => i < 100 || (tasks.has(a.task) && alertKey(tasks.get(a.task)) === a.key));
+export function inQuiet(date, { quiet, from, to }) {
+  const time = hm(date);
+  return !!quiet && from !== to && (from < to ? time >= from && time < to : time >= from || time < to);
+}
+// The next reminders for the Scriptable app to schedule: [place in the list, when, due, silent], in minutes since 1970.
+function plan(list, settings, now) {
+  const out = [];
+  list.forEach((t, place) => {
+    if (!t.remind || !t.date) return;
+    let date = t.date, found = 0;
+    for (let i = 0; i < 1000 && found < 14; i++) { // at most 14 of one repeating task
+      const turn = { ...t, date }, at = remindAt(turn);
+      if (at > now) { found++; out.push([place, at / 6e4, toDate(date, t.time || '09:00') / 6e4, inQuiet(at, settings) ? 1 : 0]); }
+      if (t.repeat === 'none') break;
+      date = nextDue(turn, toDate(date));
+    }
+  });
+  // shortcut: iPhone apps can only queue a limited number (widely reported as 64), so the nearest 40 go; update again to queue more
+  return out.sort((a, b) => a[1] - b[1]).slice(0, 40);
+}
+
 // The link that hands today's list to the widgets. It opens the Scriptable app on this phone; nothing goes online.
 export const WIDGET_LINK = 'scriptable:///run/Daily%20Room?data=';
-export function widgetData({ tasks, notes }, now = new Date()) {
+export function widgetData({ tasks, notes, settings = {} }, now = new Date()) {
+  tasks = [...tasks];
   const g = groupTasks(tasks, now), today = ymd(now), note = [...notes].sort((a, b) => b.created - a.created)[0];
-  const list = [...g.overdue, ...g.today, ...g.week, ...g.later, ...g.undated].map(t => [t.title.slice(0, 80), t.date, t.time, t.type, t.priority]);
-  const data = { v: 1, day: today, done: [...tasks].filter(t => [t.done, t.lastDone].some(d => d && ymd(new Date(d)) === today)).length,
-    tasks: list, note: note ? [note.text.slice(0, 300), note.created] : null };
+  const open = [...g.overdue, ...g.today, ...g.week, ...g.later, ...g.undated];
+  const list = open.map(t => [t.title.slice(0, 80), t.date, t.time, t.type, t.priority, t.remind, t.repeat]);
+  const data = { v: 1, day: today, done: tasks.filter(t => [t.done, t.lastDone].some(d => d && ymd(new Date(d)) === today)).length,
+    tasks: list, note: note ? [note.text.slice(0, 300), note.created] : null, alerts: plan(open, settings, now) };
   // shortcut: the link is kept under about 12,000 characters by leaving out the furthest tasks; use a shared file if lists outgrow it
-  while (encodeURIComponent(JSON.stringify(data)).length > 12000 && list.length) list.pop();
+  while (encodeURIComponent(JSON.stringify(data)).length > 12000 && list.length) {
+    list.pop();
+    data.alerts = data.alerts.filter(a => a[0] < list.length);
+  }
   return data;
 }
 

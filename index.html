@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- The browser itself blocks this page from loading or contacting any other website. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; manifest-src 'self'; media-src blob:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>My Daily Room</title>
@@ -29,7 +29,7 @@
 </svg>
 
 <nav aria-label="Main">
-  <button data-view="today"><svg><use href="#i-today"/></svg>Today</button>
+  <button data-view="today"><svg><use href="#i-today"/></svg>Today<b id="unread" class="count" hidden></b></button>
   <button data-view="tasks"><svg><use href="#i-tasks"/></svg>Tasks</button>
   <button data-view="board"><svg><use href="#i-board"/></svg>Board</button>
   <button data-view="notes"><svg><use href="#i-notes"/></svg>Notes</button>
@@ -39,6 +39,7 @@
 
 <main>
   <section id="today" class="page" hidden></section>
+  <section id="alerts" class="page" hidden></section>
   <section id="tasks" class="page" hidden></section>
   <section id="board" aria-label="Board" hidden>
     <div id="canvas"><div id="world"><svg id="arrows" aria-hidden="true">
@@ -101,10 +102,11 @@
       <label>Repeat<select name="repeat">
         <option value="none">Never</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
     </div>
-    <p class="hint">Reminder choices are saved now. The alerts themselves arrive in Phase 3.</p>
+    <p class="hint">With no time set, reminders count from 9 AM. To be reminded while this app is closed, add the task to Calendar or update your widgets.</p>
     <label>Priority<select name="priority"><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></label>
     <label>Notes<textarea name="notes" rows="4"></textarea></label>
     <p class="hint" id="save-hint"></p>
+    <button type="button" id="task-calendar">Add to iPhone Calendar</button>
     <button type="button" id="task-delete" class="danger">Delete task</button>
   </form>
 </dialog>
@@ -119,6 +121,7 @@
   </form>
 </dialog>
 
+<div id="alert" popover="manual" role="alert"></div>
 <div id="toast" popover="manual" role="status"><span></span><button hidden>Undo</button></div>
 <noscript>My Daily Room needs JavaScript.</noscript>
 </body>
