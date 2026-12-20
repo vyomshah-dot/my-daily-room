@@ -152,7 +152,7 @@ export const makeBackup = (data, now = new Date()) =>
   JSON.stringify({ app: 'my-daily-room', version: data.work ? 3 : 2, exported: now.toISOString(), ...data });
 
 export const WORK = {
-  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet', 'transfer'],
+  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet', 'transfer', 'show'],
   formats: ['16:9', '9:16', '1:1', '4:5'],
   status: ['brief', 'doing', 'review', 'changes', 'approved', 'delivered'],
   verdicts: ['waiting', 'approved', 'changes', 'rejected'],
@@ -178,6 +178,9 @@ export function cleanWork(w) {
     case 'snippet': return need(w.text) && { ...base, title: words(w.title, 80), text: words(w.text, 5000), group: oneOf(WORK.groups, w.group, 'Other'), uses: Math.max(0, Math.floor(num(w.uses))) };
     case 'transfer': return need(w.what) && { ...base, what: words(w.what, 200), direction: oneOf(['sent', 'received', 'asked'], w.direction, 'sent'), who: words(w.who, 80), via: words(w.via, 60),
       date: realDate(w.date), where: words(w.where, 500), confirmed: w.confirmed === true };
+    case 'show': return need(w.name) && { ...base, name: words(w.name, 80), show: words(w.name, 80), platform: words(w.platform, 80), launch: realDate(w.launch),
+      episodes: Math.max(0, Math.min(9999, Math.floor(num(w.episodes)))), colours: strings(w.colours, 12, 7).filter(c => /^#[0-9a-f]{6}$/i.test(c)),
+      fonts: words(w.fonts, 300), logo: words(w.logo, 500), rules: words(w.rules, 2000), notes: words(w.notes) };
     default: return null;
   }
 }

@@ -245,3 +245,8 @@ input[type=range] { -webkit-appearance: auto; appearance: auto; accent-color: va
 .checks .days { width: 64px; min-height: 40px; padding: 6px 8px; flex: none; }
 .page > .week-line { margin-top: 10px; }
 .pill-net { min-height: 36px; padding: 0 12px; border-radius: 18px; font-size: .82rem; background: var(--tint); border-color: transparent; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.swatches.small { margin-top: 6px; gap: 4px; }
+.swatch { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line); display: inline-block; }
+.small .swatch { width: 18px; height: 18px; border-radius: 5px; }
+.wrap .text { white-space: pre-wrap; }
