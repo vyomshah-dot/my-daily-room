@@ -94,6 +94,15 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     box.addEventListener('input', draw); draw();
     return h('label', {}, 'Brand colours (hex codes)', box, row_);
   };
+  // Feedback kept by version, so v3 is not judged against notes that were already fixed in v2.
+  const feedbackField = w => {
+    w.feedback ||= [];
+    const box = h('ul', { class: 'plain feedback' }), add = h('textarea', { rows: '2', placeholder: 'Add feedback for this version', 'aria-label': 'New feedback for this version' }), from = h('input', { placeholder: 'From', 'aria-label': 'Feedback from', maxlength: '80', autocomplete: 'off' });
+    const draw = () => box.replaceChildren(...[...w.feedback].reverse().map(x => h('li', {}, h('b', {}, `v${x.v}`), ` ${x.from ? `${x.from}, ` : ''}${x.day ? dayText(x.day) : ''}: ${x.text}`)));
+    const push = () => { if (!add.value.trim()) return; const v = Number(sheet.querySelector('[name=version]')?.value) || w.version || 1; w.feedback.push({ v, text: add.value.trim().slice(0, 1000), from: from.value.trim(), day: today() }); add.value = ''; draw(); };
+    draw();
+    return h('fieldset', {}, h('legend', {}, `Feedback${w.feedback.length ? ` (${w.feedback.length})` : ''}`), box, h('div', { class: 'stack' }, add, h('div', { class: 'add-step' }, from, h('button', { type: 'button', onclick: push }, 'Add'))));
+  };
   const FORMS = {
     deliverable: w => [input('What is it?', 'title', w.title, { maxlength: '200', placeholder: "Like: It's a Meal host teaser" }), showField(w.show),
       h('div', { class: 'pair' }, select('Piece', 'piece', w.piece, [['', 'Pick one'], ...PIECES.map(p => [p, p])]), personField('Who is on it', 'owner', w.owner)),
@@ -102,7 +111,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
       h('div', { class: 'pair' }, input('Version', 'version', String(w.version || 1), { type: 'number', min: '1', max: '999', inputmode: 'numeric' }), input('Length', 'length', w.length, { maxlength: '30', placeholder: 'Like: 30 sec' })),
       h('fieldset', {}, h('legend', {}, 'Sizes'), h('div', { class: 'chips formats' }, WORK.formats.map(f => h('label', { class: 'pill' },
         h('input', { type: 'checkbox', name: 'formats', value: f, ...((w.formats || []).includes(f) ? { checked: '' } : {}) }), h('span', {}, f))))),
-      stepsField(w.steps), area('References and specs', 'refs', w.refs, 3), input('Where the files are', 'files', w.files, { maxlength: '500', placeholder: 'Like: Drive > Its a Meal > Teaser v3' }), area('Notes', 'notes', w.notes)],
+      feedbackField(w), stepsField(w.steps), area('References and specs', 'refs', w.refs, 3), input('Where the files are', 'files', w.files, { maxlength: '500', placeholder: 'Like: Drive > Its a Meal > Teaser v3' }), area('Notes', 'notes', w.notes)],
     person: w => [input('Name', 'name', w.name, { maxlength: '80' }), input('Role and what they handle', 'role', w.role, { maxlength: '120', placeholder: 'Like: motion graphics, lower thirds, end credits' }), area('Notes', 'notes', w.notes),
       ...personLoad(w)],
     release: w => [input('What goes out?', 'title', w.title, { maxlength: '200', placeholder: "Like: It's a Meal episode 1 promo" }), showField(w.show),
@@ -155,7 +164,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
       ['New version', () => { const now_ = data.work.get(w.id) || w; commit({ version: (Number(sheet.querySelector('[name=version]').value) || now_.version || 1) + 1, status: 'doing' }); toast('New version started'); }],
       timer()?.id === w.id ? ['Stop the timer', () => { sheet.close('cancel'); stopTimer(); }] : data.work.has(w.id) && w.status !== 'delivered' && ['Start the timer', () => { sheet.close('cancel'); startTimer(w); }],
       ['Log a file handover', () => { const saved = commit({}, true); if (!saved) return; sheet.close('cancel'); open('transfer', { what: `${saved.title} v${saved.version}`, show: saved.show, who: personName(saved.owner), date: today() }); }],
-      ['Send for approval', () => { commit({ status: 'review' }); const item = { id: uid(), kind: 'approval', what: w.title, show: w.show, to: '', sent: today(), verdict: 'waiting', decided: '', notes: '', created: Date.now() }; save(item); toast('Added to Approvals'); }]],
+      ['Send for approval', () => { const saved = commit({ status: 'review' }); if (!saved) return; const item = { id: uid(), kind: 'approval', what: `${saved.title}${saved.version > 1 ? ` v${saved.version}` : ''}`, show: saved.show, to: '', sent: today(), verdict: 'waiting', decided: '', notes: '', created: Date.now(), ref: saved.id, v: saved.version || 1 }; save(item); toast('Added to Approvals. Its answer will update this piece.'); }]],
     person: w => [['Give them a deliverable', () => { sheet.close('cancel'); open('deliverable', { owner: w.id }); }],
       data.work.has(w.id) && ['Copy their list', () => copy(personList(w), 'Their list is copied. Paste it in your message to them.')]],
     idea: w => [['Turn into a deliverable', () => { sheet.close('cancel'); open('deliverable', { title: w.text.split('\n')[0].slice(0, 200), show: w.show }); }],
@@ -172,7 +181,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     snippet: w => [['Copy', () => useSnippet({ ...w, text: sheet.querySelector('[name=text]').value })]],
   };
   const fresh = (kind, preset = {}) => ({ id: uid(), kind, show: show || '', created: Date.now(),
-    ...{ deliverable: { title: '', piece: '', owner: '', due: '', status: 'brief', files: '', notes: '', steps: HANDOVER.map(text => ({ id: uid(), text, done: false })), done: null, version: 1, length: '', formats: [], refs: '', spent: 0, log: [], repeat: 'none' },
+    ...{ deliverable: { title: '', piece: '', owner: '', due: '', status: 'brief', files: '', notes: '', steps: HANDOVER.map(text => ({ id: uid(), text, done: false })), done: null, version: 1, length: '', formats: [], refs: '', spent: 0, log: [], repeat: 'none', feedback: [] },
       person: { name: '', role: '', notes: '' }, release: { title: '', date: '', time: '', platform: '', notes: '' },
       approval: { what: '', to: '', sent: today(), verdict: 'waiting', decided: '', notes: '' }, idea: { text: '', tags: [], star: false },
       meeting: { title: '', date: today(), text: '', made: [] }, snippet: { title: '', text: '', group: 'Captions', uses: 0 },
@@ -219,6 +228,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     if (item.kind === 'idea') item.tags = (f.tags?.value || '').split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean).slice(0, 10);
     if (item.kind === 'release' && !item.date) item.time = '';
     if (item.kind === 'approval' && item.verdict !== 'waiting' && !item.decided) item.decided = today();
+    if (item.kind === 'approval') syncApproval(item, data.work.get(item.id));
     if (item.kind === 'deliverable' && changes.status === undefined && item.status === 'delivered' && !item.done) item.done = Date.now();
     if (item.kind === 'deliverable' && item.status !== 'delivered' && changes.status === undefined) item.done = null;
     Object.assign(item, changes);
@@ -259,6 +269,8 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
   function brief(d) {
     return [`${d.title}${d.version > 1 ? ` (v${d.version})` : ''}`, d.show && `Show: ${d.show}`, d.piece && `Piece: ${d.piece}`, d.length && `Length: ${d.length}`,
       d.formats?.length && `Sizes: ${d.formats.join(', ')}`, d.due && `Due: ${dayText(d.due)}`, d.refs && `References and specs:\n${d.refs}`, d.notes && `Notes:\n${d.notes}`,
+      (d.feedback || []).some(x => x.v === (d.version || 1) - 1) && `Changes asked on v${(d.version || 1) - 1}:\n${d.feedback.filter(x => x.v === (d.version || 1) - 1).map(x => `- ${x.text}`).join('\n')}`,
+      (d.feedback || []).some(x => x.v === (d.version || 1)) && `Feedback on this version:\n${d.feedback.filter(x => x.v === (d.version || 1)).map(x => `- ${x.text}`).join('\n')}`,
       d.steps?.length && `Hand over with it:\n${d.steps.map(s => `- ${s.text}`).join('\n')}`, d.files && `Files: ${d.files}`].filter(Boolean).join('\n');
   }
   function personList(p) {
@@ -360,6 +372,16 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     if (!events.length) return toast('Give it a date first.');
     const text = calendarFile(events), file = type => new File([text], 'daily-room-event.ics', { type });
     share([file('text/calendar'), file('text/plain')], 'Calendar').then(ok => ok && toast('Handed over. Check that it is in Calendar.'));
+  }
+  // An answer on an approval updates the piece it came from: Approved moves it on, Changes asked adds the feedback to its version.
+  function syncApproval(a, before) {
+    const piece = a.ref && data.work.get(a.ref);
+    if (!piece || a.verdict === 'waiting' || (before && before.verdict === a.verdict && before.notes === a.notes)) return;
+    const next = { ...piece, feedback: [...(piece.feedback || [])] };
+    if (a.verdict === 'approved' && piece.status !== 'delivered') next.status = 'approved';
+    if (a.verdict === 'changes' || a.verdict === 'rejected') next.status = 'changes';
+    if (a.notes.trim() && !next.feedback.some(x => x.text === a.notes.trim() && x.v === (a.v || 1))) next.feedback.push({ v: a.v || 1, text: a.notes.trim().slice(0, 1000), from: a.to, day: a.decided || today() });
+    save(next);
   }
   function useSnippet(s) {
     copy(s.text, 'Copied. Paste it where you need it.');
@@ -547,7 +569,12 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     approvals() {
       const list = all('approval').filter(inShow), waiting = list.filter(a => a.verdict === 'waiting').sort((a, b) => (a.sent || '').localeCompare(b.sent || ''));
       const answered = list.filter(a => a.verdict !== 'waiting').sort((a, b) => (b.decided || '').localeCompare(a.decided || ''));
-      const answer = (a, verdict) => { const before = a; save({ ...a, verdict, decided: today() }); render(); toast(VERDICT_NAMES[verdict], () => { save(before); render(); }); };
+      const answer = (a, verdict) => {
+        if (verdict === 'changes') return open('approval', null, { ...a, verdict: 'changes', decided: today() }); // so the feedback can be written down
+        const before = a, piece = a.ref && data.work.get(a.ref);
+        save({ ...a, verdict, decided: today() }); syncApproval({ ...a, verdict }, a); render();
+        toast(VERDICT_NAMES[verdict], () => { save(before); if (piece) save(piece); render(); });
+      };
       const apRow = a => {
         const old = a.verdict === 'waiting' && a.sent && daysBetween(a.sent, today()) >= 2;
         return h('li', { class: old ? 'stale' : '' }, h('button', { class: 'open pad', onclick: () => open('approval', null, a) }, h('span', {}, a.what),

@@ -262,3 +262,5 @@ input[type=range] { -webkit-appearance: auto; appearance: auto; accent-color: va
 a.button { display: inline-flex; align-items: center; min-height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); text-decoration: none; font-size: .88rem; }
 .page > .load.money { max-width: 720px; height: 8px; margin-top: 6px; }
 .load.over i { background: var(--bad); width: 100% !important; }
+.feedback { margin-bottom: 8px; }
+.feedback b { color: var(--accent); }
