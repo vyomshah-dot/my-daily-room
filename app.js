@@ -574,11 +574,18 @@ fitSheets();
 const refresh = () => {
   if (document.hidden) return;
   checkAlerts();
+  renew();
   saveSoon(3e5); // at most every 5 minutes while you work
   if (['today', 'tasks'].includes(view) && !typing()) render(); else showCounts();
 };
 
-navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' }).catch(error => console.error('Offline mode is not ready', error));
+// A new version shows by itself, but only on Today with nothing open or half typed. Waiting saves finish first.
+let outdated = false, offlineCopy;
+function renew() {
+  if (outdated && view === 'today' && !document.hidden && !saving && !typing() && !$('dialog[open]') && !$('#today .quick input')?.value) put('meta').then(() => location.reload(), console.error);
+}
+navigator.serviceWorker?.addEventListener('controllerchange', () => { outdated = true; renew(); });
+navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' }).then(r => { offlineCopy = r; }).catch(error => console.error('Offline mode is not ready', error));
 async function start() {
   try {
     const stored = await loadAll();
@@ -598,7 +605,11 @@ async function start() {
     setInterval(refresh, 60000);
     setInterval(checkAlerts, 10000);
     document.addEventListener('click', () => settings().sound && unlock());
-    document.addEventListener('visibilitychange', () => (document.hidden ? saveSoon(3e4) : refresh())); // leaving the app is the best moment to save
+    document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return saveSoon(3e4);
+    offlineCopy?.update().catch(() => {}); // coming back to the app also looks for a new version
+    refresh();
+  }); // leaving the app is the best moment to save
     saveSoon(0);
     navigator.storage?.persist?.().catch(() => {});
   } catch (error) {
