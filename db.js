@@ -1,10 +1,10 @@
 // IndexedDB, the iPhone's on-device database. Every record has an "id".
-const STORES = ['tasks', 'notes', 'board', 'meta'];
+const STORES = ['tasks', 'notes', 'board', 'meta', 'photos']; // photos: the photo library, version 2
 let connection, queue = Promise.resolve();
 
 const open = () => connection ??= new Promise((resolve, reject) => {
-  const request = indexedDB.open('my-daily-room', 1);
-  request.onupgradeneeded = () => STORES.forEach(s => request.result.createObjectStore(s, { keyPath: 'id' }));
+  const request = indexedDB.open('my-daily-room', 2);
+  request.onupgradeneeded = () => STORES.forEach(s => { if (!request.result.objectStoreNames.contains(s)) request.result.createObjectStore(s, { keyPath: 'id' }); }); // adds what is missing, keeps the rest
   request.onerror = () => { connection = null; reject(request.error); };
   request.onsuccess = () => {
     const db = request.result;

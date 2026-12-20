@@ -62,10 +62,37 @@ export function tone(px, edits) {
   return px;
 }
 
+// A small copy for the library grid, so a page of tiles never decodes every full photo.
+async function makeThumb(blob) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 360 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(done => c.toBlob(done, 'image/jpeg', 0.8));
+  } catch (error) { console.warn(error); return null; } finally { URL.revokeObjectURL(url); }
+}
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
+  e.append(...kids.flat().filter(k => k !== false && k != null));
+  return e;
+};
+const megabytes = bytes => (bytes / 1048576 < 0.1 ? '<0.1' : (bytes / 1048576).toFixed(1));
+
 // ---- The screen ----
-export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits, toBoard }) {
-  const stage = $('#photo-stage'), frame = $('#photo-frame'), canvas = $('#photo-canvas'), cropBox = $('#crop-box'), file = $('#photo-file');
-  let image = null, edits = { ...NO_EDITS, ...savedEdits }, history = [], panel = 'crop', shape = 'Free', base = null, baseKey = '', ready = null, queued = false, giveBack = null; // giveBack: set while editing a picture that is on the board
+// photos: the library, a Map of { id, name, blob, thumb, added, edits }. Each photo keeps its own edits.
+export function initPhoto({ toast, photos, savePhoto, removePhotos, openId, keepOpen, legacy, dropLegacy, toBoard }) {
+  const stage = $('#photo-stage'), frame = $('#photo-frame'), canvas = $('#photo-canvas'), cropBox = $('#crop-box'), file = $('#photo-file'), shelf = $('#photo-empty');
+  let image = null, edits = { ...NO_EDITS }, history = [], panel = 'crop', shape = 'Free', base = null, baseKey = '', ready = null, queued = false, giveBack = null; // giveBack: set while editing a picture that is on the board
+  let current = null, picking = false, picked = new Set(), tileUrls = [];
+  const keepEdits = e => { if (current && photos.has(current.id)) { current = { ...photos.get(current.id), edits: e }; photos.set(current.id, current); savePhoto(current).catch(() => {}); } };
 
   const shownSize = () => (edits.turn % 2 ? [image.naturalHeight, image.naturalWidth] : [image.naturalWidth, image.naturalHeight]);
 
@@ -109,8 +136,9 @@ export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits,
 
   function render() {
     for (const id of ['photo-tools', 'photo-stage', 'photo-panels']) $(`#${id}`).hidden = !image;
-    $('#photo-empty').hidden = !!image;
-    if (!image) return;
+    shelf.hidden = !!image;
+    if (!image) return renderLibrary();
+    $('#photo-tools [data-act=remove]').hidden = !current; // a board picture is deleted on the board
     for (const b of document.querySelectorAll('#photo-panels [data-panel]')) b.setAttribute('aria-pressed', b.dataset.panel === panel);
     for (const p of document.querySelectorAll('#photo-panels [data-for]')) p.hidden = p.dataset.for !== panel;
     for (const b of document.querySelectorAll('#photo-panels [data-shape]')) b.setAttribute('aria-pressed', b.dataset.shape === shape);
@@ -147,18 +175,74 @@ export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits,
       return false;
     }
   }
-  async function open(blob, done = null) {
+  // A picture from the board opens on its own and goes back there; it is not added to the library.
+  async function open(blob, done = null, record = null) {
     if (!(await load(blob))) return toast('That photo could not be opened.');
     giveBack = done;
-    edits = { ...NO_EDITS };
+    current = record;
+    edits = { ...NO_EDITS, ...(record?.edits || {}) };
     history = [];
     shape = 'Free';
     panel = 'crop';
     ready = null;
-    keepPhoto(blob);
-    keepEdits(edits);
+    keepOpen(record ? record.id : '');
     render();
   }
+  const openRecord = rec => open(rec.blob, null, rec);
+  function closeEditor() {
+    if (image) URL.revokeObjectURL(image.src);
+    image = null; current = null; giveBack = null; history = []; ready = null; baseKey = '';
+    keepOpen('');
+    render();
+  }
+
+  // ---- The library ----
+  async function addFiles(list) {
+    const files = [...list].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(f.name));
+    if (!files.length) return toast('Those files are not photos.');
+    const added = [];
+    for (const f of files) {
+      const rec = { id: crypto.randomUUID(), name: f.name || 'Photo', blob: f, thumb: await makeThumb(f), added: Date.now(), edits: { ...NO_EDITS } };
+      photos.set(rec.id, rec);
+      added.push(rec);
+    }
+    try { await savePhoto(...added); } catch { return; } // the app has already said it could not save
+    if (added.length === 1) openRecord(added[0]);
+    else { render(); toast(`${added.length} photos added`); }
+  }
+  async function forget(ids) {
+    const gone = ids.map(id => photos.get(id)).filter(Boolean);
+    if (!gone.length) return;
+    if (current && ids.includes(current.id)) closeEditor();
+    gone.forEach(p => photos.delete(p.id));
+    picked.clear();
+    picking = false;
+    await removePhotos(...gone.map(p => p.id));
+    render();
+    toast(gone.length === 1 ? 'Photo deleted' : `${gone.length} photos deleted`, async () => { gone.forEach(p => photos.set(p.id, p)); await savePhoto(...gone); render(); });
+  }
+  function renderLibrary() {
+    tileUrls.forEach(u => URL.revokeObjectURL(u));
+    tileUrls = [];
+    const list = [...photos.values()].sort((a, b) => b.added - a.added), bytes = list.reduce((n, p) => n + (p.blob?.size || 0) + (p.thumb?.size || 0), 0);
+    const tile = p => {
+      const url = URL.createObjectURL(p.thumb || p.blob), on = picked.has(p.id);
+      tileUrls.push(url);
+      return el('li', {}, el('button', { class: `tile${on ? ' on' : ''}`, 'data-photo': p.id, 'aria-pressed': picking ? String(on) : false,
+        'aria-label': `${picking ? (on ? 'Selected: ' : 'Select: ') : 'Open: '}${p.name}, added ${new Date(p.added).toLocaleDateString()}` },
+      el('img', { src: url, alt: '', loading: 'lazy' }), picking && el('span', { class: 'mark', 'aria-hidden': 'true' }, on ? '✓' : ''),
+      JSON.stringify(p.edits || NO_EDITS) !== JSON.stringify(NO_EDITS) && el('span', { class: 'edited' }, 'Edited')));
+    };
+    shelf.replaceChildren(
+      el('div', { class: 'top' }, el('h1', {}, 'Photos'), list.length && el('button', { 'data-act': picking ? 'done-picking' : 'pick' }, picking ? 'Done' : 'Select')),
+      el('p', { class: 'meta' }, list.length ? `${list.length} ${list.length === 1 ? 'photo' : 'photos'} · about ${megabytes(bytes)} MB on this phone` : 'Crop, turn and adjust photos. They stay on this device, and your originals are never changed.'),
+      picking ? el('div', { class: 'bar' }, el('button', { 'data-act': 'pick-all' }, picked.size === list.length ? 'Select none' : 'Select all'),
+        el('button', { 'data-act': 'delete-picked', class: 'danger', ...(picked.size ? {} : { disabled: true }) }, picked.size ? `Delete ${picked.size}` : 'Delete'))
+        : el('div', { class: 'bar' }, el('button', { 'data-act': 'open', class: 'primary' }, list.length ? 'Add photos' : 'Choose photos')),
+      list.length ? el('ul', { class: 'shelf' }, list.map(tile)) : null,
+      list.length ? el('p', { class: 'hint' }, 'Tap a photo to edit it, or Select to delete several. A photo you put on the board is a separate copy, so it stays there. Photos are not in backups: save the ones you need to Files.') : null);
+  }
+
 
   async function finished() { // the full-size photo with every edit
     const full = document.createElement('canvas'), ctx = drawShape(full, edits.crop, MAX_PIXELS);
@@ -198,12 +282,24 @@ export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits,
   }
 
   // ---- Controls ----
-  file.addEventListener('change', () => { if (file.files[0]) open(file.files[0]); file.value = ''; });
+  file.addEventListener('change', () => { if (file.files.length) addFiles(file.files); file.value = ''; });
   $('#photos').addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b) return;
     const { act } = b.dataset;
+    if (b.dataset.photo) {
+      const id = b.dataset.photo;
+      if (!picking) return photos.has(id) && openRecord(photos.get(id));
+      picked.has(id) ? picked.delete(id) : picked.add(id);
+      return render();
+    }
     if (act === 'open') file.click();
+    else if (act === 'library') closeEditor();
+    else if (act === 'remove') { if (current) forget([current.id]); }
+    else if (act === 'pick') { picking = true; picked.clear(); render(); }
+    else if (act === 'done-picking') { picking = false; picked.clear(); render(); }
+    else if (act === 'pick-all') { picked = picked.size === photos.size ? new Set() : new Set(photos.keys()); render(); }
+    else if (act === 'delete-picked') forget([...picked]);
     else if (act === 'undo') { edits = history.pop(); shape = 'Free'; ready = null; keepEdits(edits); render(); }
     else if (act === 'reset') { shape = 'Free'; commit({ ...NO_EDITS }); render(); }
     else if (act === 'save') save();
@@ -269,6 +365,17 @@ export function initPhoto({ toast, savedPhoto, savedEdits, keepPhoto, keepEdits,
     return label;
   }));
   new ResizeObserver(redraw).observe(stage);
-  if (savedPhoto) load(savedPhoto).then(ok => ok && render()); // carry on where you left off
+  // The single photo kept before the library existed becomes the library's first photo, and its old copy is removed.
+  (async () => {
+    if (legacy?.photo && !photos.size) {
+      const rec = { id: crypto.randomUUID(), name: 'Photo', blob: legacy.photo, thumb: await makeThumb(legacy.photo), added: Date.now(), edits: { ...NO_EDITS, ...(legacy.edits || {}) } };
+      photos.set(rec.id, rec);
+      await savePhoto(rec);
+      openId = rec.id;
+    }
+    if (legacy?.photo || legacy?.edits) dropLegacy();
+    if (openId && photos.has(openId)) openRecord(photos.get(openId)); // carry on where you left off
+    else render();
+  })();
   return { render, openFor: open };
 }

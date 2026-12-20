@@ -8,10 +8,10 @@ import { initBoard } from './board.js';
 import { initPhoto } from './photo.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 7 (Hindi dates, checklists, snooze that reaches you)';
+const VERSION = 'Draft 8 (photo library you can manage)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
-const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
+const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map(), photos: new Map() };
 let view = 'today', board, photo;
 
 // Text always goes in as text, never as HTML, so nothing typed or imported can run as code.
@@ -588,7 +588,7 @@ const pages = {
     return [h('h1', {}, 'More'), installCard(),
       alertCard(), githubCard(), h('div', { class: 'card' }, h('h2', {}, 'Backup file'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'), h('button', { onclick: () => picker.click() }, 'Import backup')), picker,
-        h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. The photo open in Photos is not included.'),
+        h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. Photos in the Photos tab are not included: save the ones you need to Files.'),
         storage, h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything on this phone. Only a backup file or your GitHub copy can bring it back.')),
       widgetCard(),
       h('div', { class: 'card' }, h('h2', {}, 'About'), h('p', {}, VERSION),
@@ -651,7 +651,10 @@ async function start() {
       openNote: id => openNote(id ? data.notes.get(id) : undefined),
       editImage(picture, done) { view = 'photos'; render(); photo.openFor(picture, blob => { view = 'board'; render(); done(blob); }); },
       savedView: meta('view'), saveView: v => setMeta('view', v) });
-    photo = initPhoto({ toast, savedPhoto: meta('photo'), savedEdits: meta('photoEdits'), keepPhoto: p => setMeta('photo', p), keepEdits: e => setMeta('photoEdits', e),
+    // The photo library lives on this phone only: it is not in backups or the GitHub copy, so it never marks them as behind.
+    photo = initPhoto({ toast, photos: data.photos, openId: meta('photoOpen'), keepOpen: id => setMeta('photoOpen', id),
+      savePhoto: (...p) => put('photos', ...p).catch(error => { failed(error); throw error; }), removePhotos: (...ids) => del('photos', ...ids).catch(failed),
+      legacy: { photo: meta('photo'), edits: meta('photoEdits') }, dropLegacy: () => { data.meta.delete('photo'); data.meta.delete('photoEdits'); return del('meta', 'photo', 'photoEdits').catch(failed); },
       toBoard(picture) { view = 'board'; render(); board.addImage(picture); } });
     if (!meta('started')) setMeta('started', Date.now());
     $('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { view = b.dataset.view; render(); } });

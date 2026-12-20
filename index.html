@@ -63,12 +63,9 @@
   </section>
   <section id="notes" class="page" hidden></section>
   <section id="photos" aria-label="Photos" hidden>
-    <div id="photo-empty"><h1>Photos</h1>
-      <p>Crop, turn and adjust a photo. It stays on this device, and your original is never changed.</p>
-      <div class="bar"><button data-act="open" class="primary">Choose a photo</button></div>
-    </div>
+    <div id="photo-empty"></div>
     <div id="photo-tools" role="toolbar" aria-label="Photo" hidden>
-      <button data-act="open">Open</button><button data-act="undo">Undo</button><button data-act="reset">Reset</button><button data-act="board">To board</button><button data-act="save" class="primary">Save</button>
+      <button data-act="library">All photos</button><button data-act="undo">Undo</button><button data-act="reset">Reset</button><button data-act="board">To board</button><button data-act="save" class="primary">Save</button><button data-act="remove" class="danger">Delete</button>
     </div>
     <div id="photo-stage" hidden><div id="photo-frame"><canvas id="photo-canvas" role="img" aria-label="Your photo with the edits"></canvas>
       <div id="crop-box" tabindex="0" role="group" aria-label="Crop area. Arrow keys move it."><button data-corner="nw" aria-label="Top left corner"></button><button data-corner="ne" aria-label="Top right corner"></button><button data-corner="sw" aria-label="Bottom left corner"></button><button data-corner="se" aria-label="Bottom right corner"></button></div>
@@ -79,7 +76,7 @@
       <div data-for="looks"><div class="chips" id="photo-looks"></div></div>
       <div class="switch"><button data-panel="crop">Crop</button><button data-panel="adjust">Adjust</button><button data-panel="looks">Looks</button></div>
     </div>
-    <input id="photo-file" type="file" accept="image/*" hidden>
+    <input id="photo-file" type="file" accept="image/*" multiple hidden>
   </section>
   <section id="more" class="page" hidden></section>
   <button id="mic" aria-label="New voice note" hidden><svg><use href="#i-mic"/></svg></button>
