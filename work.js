@@ -119,6 +119,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     deliverable: w => [w.status !== 'delivered' && ['Mark delivered', () => { commit({ status: 'delivered', done: Date.now() }); }],
       ['Copy brief', () => { const saved = commit({}, true); if (saved) copy(brief(saved), 'Brief copied. Paste it to your editor.'); }],
       ['New version', () => { const now_ = data.work.get(w.id) || w; commit({ version: (Number(sheet.querySelector('[name=version]').value) || now_.version || 1) + 1, status: 'doing' }); toast('New version started'); }],
+      timer()?.id === w.id ? ['Stop the timer', () => { sheet.close('cancel'); stopTimer(); }] : data.work.has(w.id) && w.status !== 'delivered' && ['Start the timer', () => { sheet.close('cancel'); startTimer(w); }],
       ['Log a file handover', () => { const saved = commit({}, true); if (!saved) return; sheet.close('cancel'); open('transfer', { what: `${saved.title} v${saved.version}`, show: saved.show, who: personName(saved.owner), date: today() }); }],
       ['Send for approval', () => { commit({ status: 'review' }); const item = { id: uid(), kind: 'approval', what: w.title, show: w.show, to: '', sent: today(), verdict: 'waiting', decided: '', notes: '', created: Date.now() }; save(item); toast('Added to Approvals'); }]],
     person: w => [['Give them a deliverable', () => { sheet.close('cancel'); open('deliverable', { owner: w.id }); }],
@@ -126,10 +127,11 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     idea: w => [['Turn into a deliverable', () => { sheet.close('cancel'); open('deliverable', { title: w.text.split('\n')[0].slice(0, 200), show: w.show }); }],
       ['Copy', () => copy(w.text)]],
     meeting: w => [['Make tasks from action lines', () => { const saved = commit({}, true); if (saved) makeTasks(saved); }]],
+    release: w => [['Plan the pieces back from this date', () => { const saved = commit({}, true); if (saved) planBack(saved); }]],
     snippet: w => [['Copy', () => useSnippet({ ...w, text: sheet.querySelector('[name=text]').value })]],
   };
   const fresh = (kind, preset = {}) => ({ id: uid(), kind, show: show || '', created: Date.now(),
-    ...{ deliverable: { title: '', piece: '', owner: '', due: '', status: 'brief', files: '', notes: '', steps: HANDOVER.map(text => ({ id: uid(), text, done: false })), done: null, version: 1, length: '', formats: [], refs: '' },
+    ...{ deliverable: { title: '', piece: '', owner: '', due: '', status: 'brief', files: '', notes: '', steps: HANDOVER.map(text => ({ id: uid(), text, done: false })), done: null, version: 1, length: '', formats: [], refs: '', spent: 0, log: [] },
       person: { name: '', role: '', notes: '' }, release: { title: '', date: '', time: '', platform: '', notes: '' },
       approval: { what: '', to: '', sent: today(), verdict: 'waiting', decided: '', notes: '' }, idea: { text: '', tags: [], star: false },
       meeting: { title: '', date: today(), text: '', made: [] }, snippet: { title: '', text: '', group: 'Captions', uses: 0 },
@@ -142,6 +144,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     actionsBox.replaceChildren(...(EXTRA[kind]?.(editing) || []).filter(Boolean).map(([label, act]) => h('button', { type: 'button', onclick: act }, label)));
     actionsBox.hidden = !actionsBox.children.length;
     document.querySelector('#work-delete').hidden = isNew;
+    document.querySelector('#work-done').hidden = false;
     document.querySelector('#work-delete').textContent = `Delete ${NAMES[kind]}`;
     sheet.returnValue = '';
     sheet.showModal();
@@ -211,6 +214,59 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     const text = '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n'), name = `deliverables-${today()}${show ? `-${show.replace(/[^\w-]+/g, '-')}` : ''}`;
     share([new File([text], `${name}.csv`, { type: 'text/csv' }), new File([text], `${name}.txt`, { type: 'text/plain' })], 'Export').then(ok => ok && toast(`${list.length} ${list.length === 1 ? "piece" : "pieces"} exported. Open the file in Excel, Numbers or Google Sheets.`));
   }
+  // ---- Time on a piece. The start time is kept, so the timer survives closing the app. ----
+  const timer = () => { const t = meta('timer'); return t && data.work.has(t.id) ? t : null; };
+  const hours = min => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`);
+  function startTimer(d) {
+    if (timer()) stopTimer(true);
+    setMeta('timer', { id: d.id, start: Date.now() });
+    toast(`Timing: ${d.title}`);
+    render();
+  }
+  function stopTimer(quiet) {
+    const t = timer();
+    setMeta('timer', null);
+    if (!t) return render();
+    const d = data.work.get(t.id), min = Math.round((Date.now() - t.start) / 6e4);
+    if (min >= 1 && min <= 16 * 60) {
+      save({ ...d, spent: (d.spent || 0) + min, log: [...(d.log || []), { day: ymd(new Date(t.start)), min }].slice(-300) });
+      if (!quiet) toast(`${hours(min)} added to ${d.title}`);
+    } else if (!quiet) toast(min < 1 ? 'Under a minute, so nothing was added.' : 'Over 16 hours, so it looks like the timer was left on. Nothing was added.');
+    render();
+  }
+  function timerBar() {
+    const t = timer();
+    if (!t) return null;
+    const d = data.work.get(t.id), min = Math.max(0, Math.round((Date.now() - t.start) / 6e4));
+    return h('div', { class: 'banner timer' }, h('div', { class: 'bar' }, h('span', {}, h('strong', {}, `Timing ${hours(min)}`), ` · ${d.title}`), h('button', { class: 'primary', onclick: () => stopTimer() }, 'Stop')));
+  }
+  // Minutes logged in the last 7 days, by show.
+  function weekHours() {
+    const from = addDays(today(), -6), by = new Map();
+    for (const d of all('deliverable')) for (const l of d.log || []) if (l.day >= from) by.set(d.show || 'No show', (by.get(d.show || 'No show') || 0) + l.min);
+    return [...by].sort((a, b) => b[1] - a[1]);
+  }
+  // Works back from a release date: each chosen piece gets a due date a set number of days before it.
+  const PLAN = [['Announcement', 10], ['Poster', 7], ['Teaser', 6], ['Trailer', 4], ['Thumbnail', 2], ['Episodic promo', 1], ['End credits', 2]];
+  function planBack(r) {
+    if (!r.date) return toast('Give the release a date first.');
+    fieldsBox.replaceChildren(h('p', {}, `Pick the pieces for ${r.title}. Each gets a due date before ${dayText(r.date)}. You can change any of them after.`),
+      h('ul', { class: 'checks' }, PLAN.map(([piece, before]) => h('li', {}, h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'plan', value: piece, 'data-before': String(before) }),
+        h('span', {}, piece)), h('input', { type: 'number', min: '0', max: '60', value: String(before), 'aria-label': `${piece}: days before`, class: 'days' }), h('span', { class: 'meta' }, 'days before')))));
+    actionsBox.replaceChildren(h('button', { type: 'button', class: 'primary', onclick: () => {
+      const made = [...fieldsBox.querySelectorAll('li')].filter(li => li.querySelector('[name=plan]').checked).map(li => {
+        const piece = li.querySelector('[name=plan]').value, before = Math.max(0, Math.min(60, Number(li.querySelector('.days').value) || 0));
+        return fresh('deliverable', { title: `${r.title}: ${piece.toLowerCase()}`, piece, show: r.show, due: addDays(r.date, -before) });
+      });
+      if (!made.length) return toast('Tick at least one piece.');
+      save(...made); sheet.close('cancel'); tab = 'deliverables'; render();
+      const behind = made.filter(m => m.due < today()).length;
+      toast(`${made.length} ${made.length === 1 ? 'piece' : 'pieces'} planned${behind ? `. ${behind} ${behind === 1 ? 'is' : 'are'} already past due, so move ${behind === 1 ? 'its date' : 'their dates'}` : ''}`, () => { removeWork(...made.map(m => m.id)); render(); }, 10000);
+    } }, 'Add these pieces'));
+    document.querySelector('#work-done').hidden = true;
+    document.querySelector('#work-delete').hidden = true;
+    document.querySelector('#work-heading').textContent = 'Plan back from release';
+  }
   function useSnippet(s) {
     copy(s.text, 'Copied. Paste it where you need it.');
     if (data.work.has(s.id)) save({ ...data.work.get(s.id), uses: (data.work.get(s.id).uses || 0) + 1 });
@@ -222,7 +278,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
   const ago = date => { const n = daysBetween(date, today()); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
   const until = date => { const n = daysBetween(today(), date); return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n < 0 ? `${-n} days ago` : `in ${n} days`; };
   function deliverableRow(d) {
-    const facts = [d.piece, d.version > 1 && `v${d.version}`, personName(d.owner) || 'No owner', !show && d.show, d.due && `${late(d) ? 'Was due' : 'Due'} ${dayText(d.due)}`, STATUS_NAMES[d.status], isOpen(d) && doneSteps(d)].filter(Boolean).join(' · ');
+    const facts = [d.piece, d.version > 1 && `v${d.version}`, personName(d.owner) || 'No owner', !show && d.show, d.due && `${late(d) ? 'Was due' : 'Due'} ${dayText(d.due)}`, STATUS_NAMES[d.status], isOpen(d) && doneSteps(d), d.spent > 0 && hours(d.spent), timer()?.id === d.id && 'Timing now'].filter(Boolean).join(' · ');
     const tick = h('button', { class: 'tick', 'aria-label': `${isOpen(d) ? 'Mark delivered' : 'Mark not delivered'}: ${d.title}`, onclick: () => {
       const before = d;
       save(isOpen(d) ? { ...d, status: 'delivered', done: Date.now() } : { ...d, status: 'approved', done: null });
@@ -380,14 +436,25 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
       wait.forEach(a => lines.push(`Waiting for approval: ${a.what}${a.to ? ` from ${a.to}` : ''}${a.sent ? `, sent ${ago(a.sent)}` : ''}`));
       rel.forEach(r => lines.push(`Goes out: ${r.title}, ${dayText(r.date)}${r.platform ? ` on ${r.platform}` : ''}`));
     }
+    const timed = weekHours().filter(([s]) => !show || s === show);
+    if (timed.length) lines.push('', `Time logged, last 7 days: ${timed.map(([s, m]) => `${s} ${hours(m)}`).join(', ')}`);
     return lines.length > 1 ? lines.join('\n') : '';
   }
 
+  // One line on how the last 7 days went.
+  function weekLine() {
+    const from = addDays(today(), -6), dels = all('deliverable').filter(inShow);
+    const delivered = dels.filter(d => d.done && ymd(new Date(d.done)) >= from).length, lateN = dels.filter(late).length;
+    const mins = weekHours().filter(([s]) => !show || s === show).reduce((n, [, m]) => n + m, 0);
+    if (!delivered && !lateN && !mins) return null;
+    return h('p', { class: 'meta week-line' }, ['Last 7 days:', delivered > 0 && `${delivered} delivered`, lateN && `${lateN} late now`, mins && `${hours(mins)} timed`].filter(Boolean).join(' '));
+  }
   function page() {
     const s = shows();
     if (show && !s.includes(show)) show = '';
     return [h('div', { class: 'top' }, h('h1', {}, 'Work'), h('button', { onclick: () => { const text = summary(); text ? copy(text, 'Status copied. Paste it in a message or mail.') : toast('Nothing to report yet.'); } }, 'Copy status')),
       s.length > 0 && h('div', { class: 'chips shows', role: 'group', 'aria-label': 'Show' }, chip('All shows', !show, () => { show = ''; render(); }), s.map(x => chip(x, show === x, () => { show = show === x ? '' : x; render(); }))),
+      timerBar(), weekLine(),
       h('div', { class: 'tabs', role: 'group', 'aria-label': 'Part' }, TABS.map(([key, label]) => chip(label, tab === key, () => { tab = key; render(); }, { class: 'tab' }))),
       ...PAGES[tab]().flat(4)];
   }
@@ -432,7 +499,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     const waiting = all('approval').filter(a => a.verdict === 'waiting' && a.sent && daysBetween(a.sent, t) >= 2);
     const unsure = all('transfer').filter(x => !x.confirmed && x.date && daysBetween(x.date, t) >= 1);
     const goTo = to => () => { tab = to; show = ''; go('work'); };
-    return [...section('Pieces due', due.map(deliverableRow), due.some(late) ? 'late' : ''),
+    return [timerBar(), ...section('Pieces due', due.map(deliverableRow), due.some(late) ? 'late' : ''),
       rel.length && h('div', { class: 'banner' }, h('p', {}, rel.map(r => `${r.title} goes out ${until(r.date)}${r.platform ? ` on ${r.platform}` : ''}.`).join(' ')),
         h('div', { class: 'bar' }, h('button', { onclick: goTo('releases') }, 'See releases'))),
       waiting.length && h('div', { class: 'banner' }, h('p', {}, `${waiting.length} ${waiting.length === 1 ? 'approval has' : 'approvals have'} waited 2 days or more.`),

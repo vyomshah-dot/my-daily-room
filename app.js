@@ -9,7 +9,7 @@ import { initPhoto } from './photo.js';
 import { initWork } from './work.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 10 (Work room: file handovers, briefs, versions, week strip, spreadsheet export)';
+const VERSION = 'Draft 11 (Work room: timer and hours by show, plan back from a release, weekly numbers)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map(), photos: new Map(), work: new Map() };
@@ -630,7 +630,7 @@ const refresh = () => {
   checkAlerts();
   renew();
   saveSoon(3e5); // at most every 5 minutes while you work
-  if (['today', 'tasks'].includes(view) && !typing()) render(); else showCounts();
+  if (['today', 'tasks', 'work'].includes(view) && !typing() && !$('dialog[open]')) render(); else showCounts();
 };
 
 // A new version shows by itself, but only on Today with nothing open or half typed. Waiting saves finish first.
