@@ -152,7 +152,7 @@ export const makeBackup = (data, now = new Date()) =>
   JSON.stringify({ app: 'my-daily-room', version: data.work ? 3 : 2, exported: now.toISOString(), ...data });
 
 export const WORK = {
-  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet', 'transfer', 'show'],
+  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet', 'transfer', 'show', 'shoot'],
   formats: ['16:9', '9:16', '1:1', '4:5'],
   status: ['brief', 'doing', 'review', 'changes', 'approved', 'delivered'],
   verdicts: ['waiting', 'approved', 'changes', 'rejected'],
@@ -169,7 +169,7 @@ export function cleanWork(w) {
   switch (w.kind) {
     case 'deliverable': return need(w.title) && { ...base, title: words(w.title, 200), piece: words(w.piece, 40), owner: words(w.owner, 80), due: realDate(w.due),
       status: oneOf(WORK.status, w.status, 'brief'), files: words(w.files, 500), notes: words(w.notes), steps: steps(w.steps), done: stamp(w.done),
-      version: Math.max(1, Math.min(999, Math.floor(num(w.version, 1)) || 1)), length: words(w.length, 30), formats: strings(w.formats, 4, 8).filter(f => WORK.formats.includes(f)), refs: words(w.refs, 1000), spent: Math.max(0, Math.min(1e6, Math.floor(num(w.spent)))), log: Array.isArray(w.log) ? w.log.filter(l => l && realDate(l.day) && Number.isFinite(l.min) && l.min > 0).slice(-300).map(l => ({ day: l.day, min: Math.min(1440, Math.round(l.min)) })) : [] };
+      version: Math.max(1, Math.min(999, Math.floor(num(w.version, 1)) || 1)), length: words(w.length, 30), formats: strings(w.formats, 4, 8).filter(f => WORK.formats.includes(f)), refs: words(w.refs, 1000), repeat: oneOf(['none', 'daily', 'weekly'], w.repeat, 'none'), ...(text(w.repeatOf) && { repeatOf: w.repeatOf.slice(0, 80) }), spent: Math.max(0, Math.min(1e6, Math.floor(num(w.spent)))), log: Array.isArray(w.log) ? w.log.filter(l => l && realDate(l.day) && Number.isFinite(l.min) && l.min > 0).slice(-300).map(l => ({ day: l.day, min: Math.min(1440, Math.round(l.min)) })) : [] };
     case 'person': return need(w.name) && { ...base, name: words(w.name, 80), role: words(w.role, 120), notes: words(w.notes) };
     case 'release': return need(w.title) && { ...base, title: words(w.title, 200), date: realDate(w.date), time: realDate(w.date) && realTime(w.time), platform: words(w.platform, 80), notes: words(w.notes) };
     case 'approval': return need(w.what) && { ...base, what: words(w.what, 200), to: words(w.to, 80), sent: realDate(w.sent), verdict: oneOf(WORK.verdicts, w.verdict, 'waiting'), decided: realDate(w.decided), notes: words(w.notes) };
@@ -181,6 +181,8 @@ export function cleanWork(w) {
     case 'show': return need(w.name) && { ...base, name: words(w.name, 80), show: words(w.name, 80), platform: words(w.platform, 80), launch: realDate(w.launch),
       episodes: Math.max(0, Math.min(9999, Math.floor(num(w.episodes)))), colours: strings(w.colours, 12, 7).filter(c => /^#[0-9a-f]{6}$/i.test(c)),
       fonts: words(w.fonts, 300), logo: words(w.logo, 500), rules: words(w.rules, 2000), notes: words(w.notes) };
+    case 'shoot': return need(w.title) && { ...base, title: words(w.title, 200), date: realDate(w.date), call: realTime(w.call), wrap: realTime(w.wrap), place: words(w.place, 300),
+      crew: strings(w.crew, 40, 80), others: words(w.others, 1000), steps: steps(w.steps), notes: words(w.notes) };
     default: return null;
   }
 }

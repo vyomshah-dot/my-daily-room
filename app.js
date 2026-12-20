@@ -9,7 +9,7 @@ import { initPhoto } from './photo.js';
 import { initWork } from './work.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 13 (show kits with brand colours and fonts, end-of-day report)';
+const VERSION = 'Draft 14 (repeating deliverables, shoot days and call sheets, Calendar for releases and shoots)';
 // Every file the app needs. sw.js keeps the same list on the phone, so the app opens and works with no internet.
 const APP_FILES = ['./', 'style.css', 'app.js', 'board.js', 'calendar.js', 'chime.js', 'compat.js', 'db.js', 'github.js', 'logic.js', 'parse.js', 'photo.js', 'widget.js', 'work.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const WEEK = 7 * 864e5;
