@@ -9,7 +9,9 @@ import { initPhoto } from './photo.js';
 import { initWork } from './work.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 11 (Work room: timer and hours by show, plan back from a release, weekly numbers)';
+const VERSION = 'Draft 12 (works fully offline, with an offline mode switch)';
+// Every file the app needs. sw.js keeps the same list on the phone, so the app opens and works with no internet.
+const APP_FILES = ['./', 'style.css', 'app.js', 'board.js', 'calendar.js', 'chime.js', 'compat.js', 'db.js', 'github.js', 'logic.js', 'parse.js', 'photo.js', 'widget.js', 'work.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map(), photos: new Map(), work: new Map() };
@@ -325,8 +327,13 @@ async function importBackup(json) { // true when it was restored
 // ---- GitHub storage: an extra copy in your own private repository ----
 let saving = false, lastTry = 0;
 const keepGithub = (account, changes) => meta('github')?.repo === account.repo && setMeta('github', { ...meta('github'), ...changes }); // not after Disconnect
+// ---- Offline mode: the app never goes online by itself. Everything works; only the GitHub copy waits. ----
+const offlineMode = () => meta('offline') === true;
+const online = () => navigator.onLine !== false;
+const pausedText = 'Offline mode is on, so nothing goes online. Turn it off in More to use GitHub.';
 async function saveToGithub(byHand) {
   const account = meta('github'), started = Date.now();
+  if (offlineMode()) { if (byHand) toast(pausedText); return; }
   if (!account || saving) return;
   saving = true;
   lastTry = started;
@@ -344,9 +351,10 @@ async function saveToGithub(byHand) {
 }
 const githubBehind = () => meta('github') && (meta('changed') || 1) > (meta('github').saved || 0);
 // A copy from somewhere else is never overwritten without asking, so then it waits for you.
-const saveSoon = gap => { if (githubBehind() && !meta('github').other && Date.now() - lastTry > gap) saveToGithub(); };
+const saveSoon = gap => { if (!offlineMode() && online() && githubBehind() && !meta('github').other && Date.now() - lastTry > gap) saveToGithub(); };
 async function connectGithub(repo, token) {
   repo = repo.trim().replace(/^https:\/\/github\.com\//, '').replace(/(\.git|\/)$/, '');
+  if (offlineMode()) return toast(pausedText);
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token.trim()) return toast('Fill in the repository, like name/my-daily-room-data, and the key.');
   await setMeta('github', { repo, token: token.trim(), seen: [] });
   await saveToGithub(true);
@@ -354,6 +362,7 @@ async function connectGithub(repo, token) {
 }
 async function restoreFromGithub() {
   const account = meta('github');
+  if (offlineMode()) return toast(pausedText);
   toast('Fetching your copy…', null, 60000);
   try {
     const { json, sha } = await fetchCopy(account);
@@ -368,6 +377,8 @@ function replaceGithub() {
 }
 function githubCard() {
   const g = meta('github'), title = h('h2', {}, 'GitHub storage');
+  if (offlineMode()) return h('div', { class: 'card', id: 'github' }, title, h('p', {}, g ? `Paused while offline mode is on.${githubBehind() ? ' Changes will be saved when you turn it off.' : ' Everything was saved.'}` : 'Not connected. Turn offline mode off to connect it.'),
+    g && h('p', { class: 'meta' }, g.repo));
   if (!g) {
     const owner = /\.github\.io$/.test(location.hostname) ? location.hostname.split('.')[0] : 'your-name';
     const repo = h('input', { value: `${owner}/my-daily-room-data`, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
@@ -450,6 +461,40 @@ const timeField = (label, name) => h('label', {}, label, h('input', { type: 'tim
 // How to be reminded while the app is closed. Only the chosen way is used, so nothing reminds you twice.
 const closedRoute = () => settings().closed ?? (meta('widgets') ? 'scriptable' : Object.keys(meta('calendar') || {}).length ? 'calendar' : '');
 const routeButton = (value, label) => h('button', { 'aria-pressed': String(closedRoute() === value), onclick: () => { setSetting({ closed: value }); render(); } }, label);
+// ---- The offline card: the switch, where things stand, and whether every file is kept on this phone ----
+async function offlineReady() {
+  if (!window.caches) return null;
+  const missing = [];
+  for (const f of APP_FILES) if (!(await caches.match(new URL(f, location.href).href, { ignoreSearch: true }))) missing.push(f);
+  return missing;
+}
+function setOffline(on) {
+  setMeta('offline', on);
+  render();
+  toast(on ? 'Offline mode on. The app works the same, and nothing goes online.' : online() ? 'Offline mode off. GitHub saving starts again.' : 'Offline mode off. This phone has no internet right now, so GitHub waits.');
+  if (!on) saveSoon(0);
+}
+function offlineCard() {
+  const ready = h('p', { class: 'meta' }, 'Checking the files kept on this phone…');
+  offlineReady().then(missing => {
+    ready.textContent = missing === null ? 'This browser cannot keep app files, so it needs the internet to open.'
+      : !missing.length ? `Ready with no internet: all ${APP_FILES.length} app files are kept on this phone.`
+        : `${missing.length} of ${APP_FILES.length} app files are not kept yet. Open the app once with internet to finish.`;
+  }).catch(() => { ready.textContent = 'Could not check the files kept on this phone.'; });
+  const status = offlineMode() ? 'Offline mode is on.' : online() ? 'Online.' : 'No internet right now.';
+  return h('div', { class: 'card', id: 'offline' }, h('h2', {}, 'Offline and online'),
+    h('p', {}, `${status} Everything in the app works without internet: tasks, reminders, notes, board, photos, the Work room, backups, Calendar and widgets.`), ready,
+    h('div', { class: 'bar' }, h('button', { class: offlineMode() ? '' : 'primary', 'aria-pressed': String(offlineMode()), onclick: () => setOffline(!offlineMode()) }, offlineMode() ? 'Turn offline mode off' : 'Turn offline mode on'),
+      !offlineMode() && online() && offlineCopy && h('button', { onclick: checkUpdate }, 'Check for app update')),
+    h('p', { class: 'hint' }, 'Offline mode stops the GitHub copy, so none of your data leaves the phone. When the phone has internet, it may still quietly look for a newer version of the app; that sends nothing of yours. A new version needs internet once to arrive.'));
+}
+async function checkUpdate() {
+  toast('Checking…', null, 20000);
+  try { await offlineCopy.update(); toast(offlineCopy.installing || offlineCopy.waiting ? 'A new version is coming. It shows next time you are on Today.' : 'You have the newest version.'); }
+  catch { toast('Could not check. Try again when you have internet.'); }
+}
+const netPill = () => (offlineMode() || !online()) && h('button', { class: 'pill-net', onclick: () => { view = 'more'; render(); $('#offline')?.scrollIntoView(); } }, offlineMode() ? 'Offline mode' : 'No internet');
+
 const alertCard = () => h('div', { class: 'card', id: 'reminders' }, h('h2', {}, 'Reminders'),
   h('p', {}, 'While this app is closed, remind me with:'),
   h('div', { class: 'chips' }, routeButton('calendar', 'iPhone Calendar'), routeButton('scriptable', 'Scriptable'), routeButton('none', 'Nothing')),
@@ -540,7 +585,7 @@ const pages = {
     const hour = new Date().getHours(), g = groupTasks(data.tasks.values()), today = ymd(new Date());
     const notes = [...data.notes.values()].filter(n => ymd(new Date(n.created)) === today).sort(newest);
     return [h('div', { class: 'top' }, h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}`),
-      h('div', { class: 'bar' }, h('button', { onclick: () => { view = 'search'; query = ''; render(); $('#search input').focus(); } }, 'Search'),
+      h('div', { class: 'bar' }, netPill(), h('button', { onclick: () => { view = 'search'; query = ''; render(); $('#search input').focus(); } }, 'Search'),
         h('button', { onclick: () => { view = 'alerts'; render(); } }, 'Alerts', unread().length && h('b', { class: 'count' }, String(unread().length))))),
       h('p', { class: 'meta' }, format(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })), installCard(), quickBar(), work.focusCard(),
       backupDue() && h('div', { class: 'banner' }, h('p', {}, 'Time for your weekly backup. If the app is deleted, everything in it goes too.'),
@@ -591,7 +636,7 @@ const pages = {
       storage.textContent = `${kept ? 'Protected from automatic clean-up.' : 'Not yet protected from automatic clean-up, so keep backups.'} About ${((size?.usage || 0) / 1048576).toFixed(1)} megabytes used.`;
     }).catch(() => {});
     return [h('h1', {}, 'More'), installCard(),
-      alertCard(), githubCard(), h('div', { class: 'card' }, h('h2', {}, 'Backup file'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
+      alertCard(), offlineCard(), githubCard(), h('div', { class: 'card' }, h('h2', {}, 'Backup file'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'), h('button', { onclick: () => picker.click() }, 'Import backup')), picker,
         h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. Photos in the Photos tab are not included: save the ones you need to Files. The Work room is included, team names too.'),
         storage, h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything on this phone. Only a backup file or your GitHub copy can bring it back.')),
@@ -640,6 +685,8 @@ function renew() {
 }
 navigator.serviceWorker?.addEventListener('controllerchange', () => { outdated = true; renew(); });
 navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' }).then(r => { offlineCopy = r; }).catch(error => console.error('Offline mode is not ready', error));
+// The internet coming and going changes only the small "No internet" label and when GitHub saves.
+for (const event of ['online', 'offline']) addEventListener(event, () => { if (event === 'online') saveSoon(0); if (['today', 'more'].includes(view) && !typing() && !$('dialog[open]')) render(); });
 async function start() {
   try {
     const stored = await loadAll();

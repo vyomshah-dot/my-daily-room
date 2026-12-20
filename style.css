@@ -244,3 +244,4 @@ input[type=range] { -webkit-appearance: auto; appearance: auto; accent-color: va
 .timer strong { font-variant-numeric: tabular-nums; }
 .checks .days { width: 64px; min-height: 40px; padding: 6px 8px; flex: none; }
 .page > .week-line { margin-top: 10px; }
+.pill-net { min-height: 36px; padding: 0 12px; border-radius: 18px; font-size: .82rem; background: var(--tint); border-color: transparent; }
