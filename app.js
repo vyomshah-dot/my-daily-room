@@ -9,7 +9,7 @@ import { initPhoto } from './photo.js';
 import { initWork } from './work.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 15 (Work overview, counts on tabs, reopens where you left it)';
+const VERSION = 'Draft 16 (contacts, show budgets, show templates, deliverables on the widgets)';
 // Every file the app needs. sw.js keeps the same list on the phone, so the app opens and works with no internet.
 const APP_FILES = ['./', 'style.css', 'app.js', 'board.js', 'calendar.js', 'chime.js', 'compat.js', 'db.js', 'github.js', 'logic.js', 'parse.js', 'photo.js', 'widget.js', 'work.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const WEEK = 7 * 864e5;
@@ -549,7 +549,8 @@ const calendarPart = () => {
 // ---- Widgets, drawn by the free Scriptable app ----
 let widgetScript = '';
 fetch('widget.js').then(r => r.text()).then(t => { widgetScript = t; }).catch(console.error); // ready early: iPhone only allows copying right on the tap
-const widgetList = () => { const list = widgetData({ tasks: data.tasks.values(), notes: data.notes.values(), settings: settings() }); return closedRoute() === 'scriptable' ? list : { ...list, alerts: [] }; };
+const widgetPieces = () => [...data.work.values()].filter(w => w.kind === 'deliverable' && w.status !== 'delivered' && w.due).map(w => ({ title: w.title, due: w.due, who: data.work.get(w.owner)?.name || '' }));
+const widgetList = () => { const list = widgetData({ tasks: data.tasks.values(), notes: data.notes.values(), settings: settings(), pieces: widgetPieces() }); return closedRoute() === 'scriptable' ? list : { ...list, alerts: [] }; };
 // Only a changed task or note makes them old. A new day does not: the widgets work out "overdue" and "tomorrow" themselves.
 const widgetKey = list => JSON.stringify([list.tasks.map(String).sort(), list.note, closedRoute() === 'scriptable',
   [...data.tasks.values()].filter(t => t.snooze && !t.done).map(t => t.id + t.snooze).sort()]); // a new snooze needs sending too
@@ -563,7 +564,7 @@ function updateWidgets() {
 }
 const copyScript = () => navigator.clipboard.writeText(widgetScript).then(() => toast('Copied. Now paste it into Scriptable.'), () => toast('Could not copy. Please try again.'));
 const widgetCard = () => h('div', { class: 'card' }, h('h2', {}, 'Widgets'),
-  h('p', {}, `The free app Scriptable shows your list on the Home Screen${closedRoute() === 'scriptable' ? ' and sends your reminders' : ''}. Tap after every change.`),
+  h('p', {}, `The free app Scriptable shows your list, and Work pieces due this week, on the Home Screen${closedRoute() === 'scriptable' ? ' and sends your reminders' : ''}. Tap after every change.`),
   h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: updateWidgets }, 'Update widgets')),
   h('details', {}, h('summary', {}, 'Set up (once)'), h('ol', {},
     h('li', {}, 'Install the free app Scriptable from the App Store.'),

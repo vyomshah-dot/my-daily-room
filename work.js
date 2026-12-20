@@ -9,8 +9,9 @@ const PIECES = ['Teaser', 'Trailer', 'Promo', 'Episodic promo', 'Launch promo', 
 const HANDOVER = ['Final export checked (QC)', 'Project file (PSD, AEP or PRPROJ)', 'Fonts', 'Supers text', 'Music and licences', 'Sent to the channel or client'];
 const STATUS_NAMES = { brief: 'Brief', doing: 'In progress', review: 'In review', changes: 'Changes asked', approved: 'Approved', delivered: 'Delivered' };
 const VERDICT_NAMES = { waiting: 'Waiting', approved: 'Approved', changes: 'Changes asked', rejected: 'Not approved' };
-const TABS = [['overview', 'Overview'], ['deliverables', 'Deliverables'], ['shows', 'Show kits'], ['team', 'Team'], ['transfers', 'Files'], ['releases', 'Releases'], ['shoots', 'Shoots'], ['approvals', 'Approvals'], ['ideas', 'Ideas'], ['meetings', 'Meetings'], ['snippets', 'Snippets']];
+const TABS = [['overview', 'Overview'], ['deliverables', 'Deliverables'], ['shows', 'Show kits'], ['team', 'Team'], ['contacts', 'Contacts'], ['transfers', 'Files'], ['money', 'Money'], ['releases', 'Releases'], ['shoots', 'Shoots'], ['approvals', 'Approvals'], ['ideas', 'Ideas'], ['meetings', 'Meetings'], ['snippets', 'Snippets']];
 const SHOOT_LIST = ['Location and permissions booked', 'Camera, lenses and batteries', 'Sound kit', 'Lights', 'Props and wardrobe', 'Script and shot list', 'Call times sent to talent and crew', 'Drives for backup'];
+const MONEY_NAMES = { estimate: 'Estimate', committed: 'Agreed', paid: 'Paid' };
 const REPEATS = [['none', 'Never'], ['daily', 'Every day'], ['weekly', 'Every week']];
 // Episode 3 becomes episode 4, so a weekly promo names itself.
 export const nextTitle = title => title.replace(/(\b(?:ep|episode|e|part|week|#)\s*\.?\s*)(\d+)/i, (m, lead, n) => lead + (Number(n) + 1));
@@ -121,7 +122,16 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     show: w => [input('Show name', 'name', w.name, { maxlength: '80' }), h('div', { class: 'pair' }, input('Where it plays', 'platform', w.platform, { list: 'work-platforms', maxlength: '80' }), input('Episodes', 'episodes', w.episodes ? String(w.episodes) : '', { type: 'number', min: '0', inputmode: 'numeric' })),
       h('datalist', { id: 'work-platforms' }, PLATFORMS.map(p => h('option', { value: p }))), input('Launch', 'launch', w.launch, { type: 'date' }),
       colourField(w.colours), input('Fonts', 'fonts', w.fonts, { maxlength: '300', placeholder: 'Like: Gotham Bold for titles, Mukta for Hindi supers' }),
-      input('Logo and packaging files', 'logo', w.logo, { maxlength: '500', placeholder: 'Like: Drive > Its a Meal > Brand' }), area("Do's and don'ts", 'rules', w.rules, 4), area('Notes', 'notes', w.notes)],
+      input('Logo and packaging files', 'logo', w.logo, { maxlength: '500', placeholder: 'Like: Drive > Its a Meal > Brand' }), area("Do's and don'ts", 'rules', w.rules, 4),
+      area('Usual pieces for each episode or release, one a line, with days before it', 'template', (w.template || []).map(x => `${x.piece} ${x.before}`).join('\n'), 4),
+      h('div', { class: 'pair' }, input('Promo budget', 'budget', w.budget ? String(w.budget) : '', { type: 'number', min: '0', step: 'any', inputmode: 'decimal' }), input('Currency', 'currency', w.currency || '₹', { maxlength: '4' })),
+      area('Notes', 'notes', w.notes)],
+    contact: w => [input('Name', 'name', w.name, { maxlength: '80' }), h('div', { class: 'pair' }, input('Company', 'company', w.company, { maxlength: '80' }), input('Role', 'role', w.role, { maxlength: '80', placeholder: 'Like: channel manager' })),
+      h('div', { class: 'pair' }, input('Phone', 'phone', w.phone, { type: 'tel', maxlength: '30' }), input('Email', 'email', w.email, { type: 'email', maxlength: '120', autocapitalize: 'off' })), showField(w.show), area('Notes', 'notes', w.notes)],
+    expense: w => [input('What for?', 'what', w.what, { maxlength: '200', placeholder: 'Like: Stock music licence for teaser' }), showField(w.show),
+      h('div', { class: 'pair' }, input('Amount', 'amount', w.amount ? String(w.amount) : '', { type: 'number', min: '0', step: 'any', inputmode: 'decimal' }), select('Stage', 'status', w.status, Object.entries(MONEY_NAMES))),
+      h('div', { class: 'pair' }, input('To', 'to', w.to, { maxlength: '80', placeholder: 'Like: vendor or freelancer' }), input('Date', 'date', w.date, { type: 'date' })), area('Notes', 'notes', w.notes),
+      h('p', { class: 'hint' }, 'This only keeps a record. Nothing here pays anyone.')],
     transfer: w => [input('Which files?', 'what', w.what, { maxlength: '200', placeholder: 'Like: Teaser v3 export and fonts' }), showField(w.show),
       select('What happened', 'direction', w.direction, Object.entries(DIRECTIONS)),
       h('div', { class: 'pair' }, input('With whom', 'who', w.who, { list: 'work-people', maxlength: '80' }), input('How', 'via', w.via, { list: 'work-via', maxlength: '60' })),
@@ -131,8 +141,8 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     snippet: w => [input('Name', 'title', w.title, { maxlength: '80', placeholder: 'Like: Launch caption, Hindi' }), select('Kind', 'group', w.group, WORK.groups.map(g => [g, g])),
       area('Text', 'text', w.text, 8), showField(w.show)],
   };
-  const NAMES = { deliverable: 'deliverable', person: 'team member', release: 'release date', approval: 'approval', idea: 'idea', meeting: 'meeting', snippet: 'snippet', transfer: 'file handover', show: 'show kit', shoot: 'shoot day' };
-  const required = { deliverable: 'title', person: 'name', release: 'title', approval: 'what', idea: 'text', meeting: 'title', snippet: 'text', transfer: 'what', show: 'name', shoot: 'title' };
+  const NAMES = { deliverable: 'deliverable', person: 'team member', release: 'release date', approval: 'approval', idea: 'idea', meeting: 'meeting', snippet: 'snippet', transfer: 'file handover', show: 'show kit', shoot: 'shoot day', contact: 'contact', expense: 'cost' };
+  const required = { deliverable: 'title', person: 'name', release: 'title', approval: 'what', idea: 'text', meeting: 'title', snippet: 'text', transfer: 'what', show: 'name', shoot: 'title', contact: 'name', expense: 'what' };
   function personLoad(w) {
     if (!w.id || !data.work.has(w.id)) return [];
     const mine = all('deliverable').filter(d => d.owner === w.id && isOpen(d)).sort(byDue);
@@ -153,6 +163,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     meeting: w => [['Make tasks from action lines', () => { const saved = commit({}, true); if (saved) makeTasks(saved); }]],
     show: w => [['Copy the kit', () => { const saved = commit({}, true); if (saved) copy(kitText(saved), 'Kit copied. Paste it to your designer or editor.'); }],
       w.colours?.length > 0 && ['Copy colours', () => copy(w.colours.join(', '), 'Colours copied')],
+      w.template?.length > 0 && ['Add the usual pieces', () => { const saved = commit({}, true); if (saved) planBack({ title: saved.name, show: saved.name, date: '' }, true); }],
       data.work.has(w.id) && ['See this show\'s work', () => { sheet.close('cancel'); show = w.name; tab = 'deliverables'; render(); }]],
     shoot: w => [['Copy call sheet', () => { const saved = commit({}, true); if (saved) copy(callSheet(saved), 'Call sheet copied. Paste it in your crew group.'); }],
       ['Add to iPhone Calendar', () => { const saved = commit({}, true); if (saved) toCalendar(saved.date ? [{ id: `shoot-${saved.id}`, title: `Shoot: ${saved.title}`, date: saved.date, time: saved.call, notes: [saved.place, saved.notes].filter(Boolean).join('\n'), repeat: 'none', remind: '1440' }] : []); }]],
@@ -165,7 +176,8 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
       person: { name: '', role: '', notes: '' }, release: { title: '', date: '', time: '', platform: '', notes: '' },
       approval: { what: '', to: '', sent: today(), verdict: 'waiting', decided: '', notes: '' }, idea: { text: '', tags: [], star: false },
       meeting: { title: '', date: today(), text: '', made: [] }, snippet: { title: '', text: '', group: 'Captions', uses: 0 },
-      show: { name: '', platform: '', launch: '', episodes: 0, colours: [], fonts: '', logo: '', rules: '', notes: '' },
+      show: { name: '', platform: '', launch: '', episodes: 0, colours: [], fonts: '', logo: '', rules: '', notes: '', template: [], budget: 0, currency: '₹' },
+      contact: { name: '', company: '', role: '', phone: '', email: '', notes: '' }, expense: { what: '', amount: 0, date: today(), to: '', status: 'estimate', notes: '' },
       shoot: { title: '', date: '', call: '', wrap: '', place: '', crew: [], others: '', steps: SHOOT_LIST.map(text => ({ id: uid(), text, done: false })), notes: '' },
       transfer: { what: '', direction: 'sent', who: '', via: '', date: today(), where: '', confirmed: false } }[kind], ...preset });
   function open(kind, preset, item) {
@@ -188,10 +200,14 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     for (const el of f) if (el.name && el.name in item && el.type !== 'checkbox') item[el.name] = el.value;
     if (item.kind === 'deliverable') { item.version = Math.max(1, Math.min(999, Math.floor(Number(item.version)) || 1)); item.formats = [...f].filter(el => el.name === 'formats' && el.checked).map(el => el.value); }
     if (item.kind === 'transfer') item.confirmed = !!f.confirmed?.checked;
+    if (item.kind === 'expense') item.amount = Math.max(0, Number(item.amount) || 0);
+    if (item.kind === 'contact') { item.phone = item.phone.replace(/[^\d+ ()-]/g, ''); item.email = item.email.trim(); }
     if (item.kind === 'shoot') { item.crew = [...f].filter(el => el.name === 'crew' && el.checked).map(el => el.value); if (!item.date) item.call = item.wrap = ''; }
     if (item.kind === 'show') {
       item.colours = String(item.colours).split(/[\s,]+/).filter(c => /^#?[0-9a-f]{6}$/i.test(c)).map(c => (c.startsWith('#') ? c : `#${c}`).toUpperCase()).slice(0, 12);
       item.episodes = Math.max(0, Math.floor(Number(item.episodes)) || 0);
+      item.budget = Math.max(0, Number(item.budget) || 0); item.currency = (item.currency || '₹').trim().slice(0, 4) || '₹';
+      item.template = String(f.template?.value || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 20).map(l => { const m = l.match(/^(.*?)[\s,:-]+(\d+)\D*$/); return m ? { piece: m[1].trim().slice(0, 60), before: Math.min(60, Number(m[2])) } : { piece: l.slice(0, 60), before: 0 }; }).filter(x => x.piece);
       item.name = item.name.trim(); item.show = item.name;
       const before = data.work.get(item.id);
       if (before && before.name && before.name !== item.name) { // renaming a show renames it on everything filed under it
@@ -292,15 +308,24 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
   }
   // Works back from a release date: each chosen piece gets a due date a set number of days before it.
   const PLAN = [['Announcement', 10], ['Poster', 7], ['Teaser', 6], ['Trailer', 4], ['Thumbnail', 2], ['Episodic promo', 1], ['End credits', 2]];
-  function planBack(r) {
-    if (!r.date) return toast('Give the release a date first.');
-    fieldsBox.replaceChildren(h('p', {}, `Pick the pieces for ${r.title}. Each gets a due date before ${dayText(r.date)}. You can change any of them after.`),
-      h('ul', { class: 'checks' }, PLAN.map(([piece, before]) => h('li', {}, h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'plan', value: piece, 'data-before': String(before) }),
-        h('span', {}, piece)), h('input', { type: 'number', min: '0', max: '60', value: String(before), 'aria-label': `${piece}: days before`, class: 'days' }), h('span', { class: 'meta' }, 'days before')))));
+  // Works back from a date. With a show kit's usual pieces, those come ticked; otherwise a general list to pick from.
+  function planBack(r, withDate = false) {
+    const kit = kitOf(r.show), usual = kit?.template?.length ? kit.template.map(x => [x.piece, x.before]) : null, list = usual || PLAN;
+    if (!r.date && !withDate) return toast('Give the release a date first.');
+    const dateBox = withDate && h('input', { type: 'date', name: 'planDate', value: r.date || addDays(today(), 7), 'aria-label': 'Release or episode date' });
+    fieldsBox.replaceChildren(h('p', {}, usual ? `${kit.name}'s usual pieces are ticked. Each gets a due date before the date${withDate ? ' below' : ` (${dayText(r.date)})`}. You can change any of them after.`
+      : `Pick the pieces for ${r.title}. Each gets a due date before ${r.date ? dayText(r.date) : 'the date below'}. You can change any of them after.`),
+    withDate && h('label', {}, 'Release or episode date', dateBox),
+    withDate && h('label', {}, 'Name them after', h('input', { name: 'planName', value: r.title, maxlength: '120' })),
+    h('ul', { class: 'checks' }, list.map(([piece, before]) => h('li', {}, h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'plan', value: piece, ...(usual ? { checked: '' } : {}) }),
+      h('span', {}, piece)), h('input', { type: 'number', min: '0', max: '60', value: String(before), 'aria-label': `${piece}: days before`, class: 'days' }), h('span', { class: 'meta' }, 'days before')))));
+    actionsBox.hidden = false;
     actionsBox.replaceChildren(h('button', { type: 'button', class: 'primary', onclick: () => {
+      const date = withDate ? dateBox.value : r.date, name = (withDate ? fieldsBox.querySelector('[name=planName]').value.trim() : '') || r.title;
+      if (!date) return toast('Pick the date first.');
       const made = [...fieldsBox.querySelectorAll('li')].filter(li => li.querySelector('[name=plan]').checked).map(li => {
         const piece = li.querySelector('[name=plan]').value, before = Math.max(0, Math.min(60, Number(li.querySelector('.days').value) || 0));
-        return fresh('deliverable', { title: `${r.title}: ${piece.toLowerCase()}`, piece, show: r.show, due: addDays(r.date, -before) });
+        return fresh('deliverable', { title: `${name}: ${piece.toLowerCase()}`, piece, show: r.show, due: addDays(date, -before) });
       });
       if (!made.length) return toast('Tick at least one piece.');
       save(...made); sheet.close('cancel'); tab = 'deliverables'; render();
@@ -309,7 +334,7 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
     } }, 'Add these pieces'));
     document.querySelector('#work-done').hidden = true;
     document.querySelector('#work-delete').hidden = true;
-    document.querySelector('#work-heading').textContent = 'Plan back from release';
+    document.querySelector('#work-heading').textContent = withDate ? `Add ${r.show}'s usual pieces` : 'Plan back from release';
   }
   function kitText(s) {
     return [s.name, s.platform && `Plays on: ${s.platform}`, s.episodes && `Episodes: ${s.episodes}`, s.launch && `Launch: ${dayText(s.launch)}`, s.colours.length && `Colours: ${s.colours.join(', ')}`,
@@ -442,6 +467,34 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
       return [h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => open('shoot') }, 'Plan a shoot')),
         !list.length && h('p', { class: 'empty' }, 'Plan each shoot: call time, location, who is on it and a checklist for gear, props and permissions. Copy the call sheet for your crew group.'),
         section('Coming up', next.map(sRow)), past.length && h('details', {}, h('summary', {}, `Done (${past.length})`), h('ul', { class: 'list' }, past.slice(0, 60).map(sRow)))];
+    },
+    contacts() {
+      const list = all('contact').filter(c => !show || !c.show || c.show === show).sort((a, b) => a.name.localeCompare(b.name));
+      const cRow = c => h('li', {}, h('button', { class: 'open pad', onclick: () => open('contact', null, c) }, h('span', {}, c.name),
+        h('span', { class: 'meta' }, [c.role, c.company, !show && c.show].filter(Boolean).join(' · '))),
+      h('div', { class: 'answers' }, c.phone && h('a', { class: 'button', href: `tel:${c.phone.replace(/[^\d+]/g, '')}`, 'aria-label': `Call ${c.name}` }, 'Call'),
+        c.email && /^[^\s@]+@[^\s@]+$/.test(c.email) && h('a', { class: 'button', href: `mailto:${c.email}`, 'aria-label': `Mail ${c.name}` }, 'Mail')));
+      return [h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => open('contact') }, 'New contact')),
+        !list.length && h('p', { class: 'empty' }, 'Keep channel people, agencies, vendors and freelancers here, by show. Call and Mail open your phone apps.'),
+        list.length ? h('ul', { class: 'list' }, list.map(cRow)) : null];
+    },
+    // Records of what each show's promos cost against its budget. Nothing here pays anyone.
+    money() {
+      const costs = all('expense').filter(inShow), kits = all('show').filter(k => !show || k.name === show);
+      const names = [...new Set([...kits.map(k => k.name), ...costs.map(c => c.show || '')])].sort((a, b) => (a || '~').localeCompare(b || '~'));
+      const fmt = (n, cur = '₹') => `${cur}${Math.round(n).toLocaleString('en-IN')}`;
+      const block = name => {
+        const kit = kitOf(name), cur = kit?.currency || '₹', mine = costs.filter(c => (c.show || '') === name).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const paid = mine.filter(c => c.status === 'paid').reduce((n, c) => n + c.amount, 0), agreed = mine.filter(c => c.status === 'committed').reduce((n, c) => n + c.amount, 0), est = mine.filter(c => c.status === 'estimate').reduce((n, c) => n + c.amount, 0);
+        const budget = kit?.budget || 0, left = budget - paid - agreed, bar = h('span', { class: 'load money', 'aria-hidden': 'true' }, h('i'));
+        if (budget) { bar.firstChild.style.width = `${Math.min(100, Math.round(((paid + agreed) / budget) * 100))}%`; if (left < 0) bar.classList.add('over'); }
+        return [h('h2', {}, name || 'No show', h('span', {}, budget ? `${fmt(Math.abs(left), cur)} ${left < 0 ? 'over' : 'left'} of ${fmt(budget, cur)}` : 'No budget set')), budget ? bar : null,
+          h('p', { class: 'meta' }, `Paid ${fmt(paid, cur)} · Agreed ${fmt(agreed, cur)} · Estimates ${fmt(est, cur)}`),
+          mine.length ? h('ul', { class: 'list' }, mine.slice(0, 60).map(c => row(`${c.what}`, [fmt(c.amount, cur), MONEY_NAMES[c.status], c.to, c.date && dayText(c.date)].filter(Boolean).join(' · '), () => open('expense', null, c)))) : null];
+      };
+      return [h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => open('expense') }, 'Add a cost')),
+        !names.length && h('p', { class: 'empty' }, "Set a promo budget in each show kit, then add costs like music licences, freelancers and stock footage. You see what is paid, agreed and left. It only keeps records; nothing here pays anyone."),
+        ...names.flatMap(block)];
     },
     transfers() {
       const list = all('transfer').filter(inShow).sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.created - a.created);
@@ -660,8 +713,8 @@ export function initWork({ h, data, saveWork, removeWork, saveTasks, newTask, me
   // For search: deliverables, ideas, meetings and snippets that match every word.
   function find(words) {
     const has = s => words.every(w => s.toLowerCase().includes(w));
-    const hits = [...data.work.values()].filter(w => has([w.title, w.text, w.name, w.role, w.what, w.notes, w.show, w.files, w.who, w.via, w.where, w.refs, (w.tags || []).join(' ')].filter(Boolean).join(' ')));
-    const label = { deliverable: 'Deliverable', person: 'Team', release: 'Release', approval: 'Approval', idea: 'Idea', meeting: 'Meeting', snippet: 'Snippet', transfer: 'File handover', show: 'Show kit', shoot: 'Shoot' };
+    const hits = [...data.work.values()].filter(w => has([w.title, w.text, w.name, w.role, w.what, w.notes, w.show, w.files, w.who, w.via, w.where, w.refs, w.company, w.email, w.phone, w.to, (w.tags || []).join(' ')].filter(Boolean).join(' ')));
+    const label = { deliverable: 'Deliverable', person: 'Team', release: 'Release', approval: 'Approval', idea: 'Idea', meeting: 'Meeting', snippet: 'Snippet', transfer: 'File handover', show: 'Show kit', shoot: 'Shoot', contact: 'Contact', expense: 'Cost' };
     return hits.slice(0, 50).map(w => row(w.title || w.name || w.what || w.text.slice(0, 80), [label[w.kind], w.show].filter(Boolean).join(' · '), () => open(w.kind, null, w)));
   }
   return { page, focusCard, todayParts, find, summary, open };

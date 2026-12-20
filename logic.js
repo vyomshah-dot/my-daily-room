@@ -92,13 +92,15 @@ function plan(list, settings, now) {
 
 // The link that hands today's list to the widgets. It opens the Scriptable app on this phone; nothing goes online.
 export const WIDGET_LINK = 'scriptable:///run/Daily%20Room?data=';
-export function widgetData({ tasks, notes, settings = {} }, now = new Date()) {
+export function widgetData({ tasks, notes, settings = {}, pieces = [] }, now = new Date()) {
   tasks = [...tasks];
   const g = groupTasks(tasks, now), today = ymd(now), note = [...notes].sort((a, b) => b.created - a.created)[0];
   const open = [...g.overdue, ...g.today, ...g.week, ...g.later, ...g.undated];
   const list = open.map(t => [t.title.slice(0, 80), t.date, t.time, t.type, t.priority, t.remind, t.repeat]);
   const data = { v: 1, day: today, done: tasks.filter(t => [t.done, t.lastDone].some(d => d && ymd(new Date(d)) === today)).length,
     tasks: list, note: note ? [note.text.slice(0, 300), note.created] : null, alerts: plan(open, settings, now) };
+  // Work room pieces due within a week join the list as deadlines, after the tasks, so reminders keep their places.
+  for (const p of pieces) if (p.due && p.due <= addDays(today, 7)) list.push([`${p.title}${p.who ? ` (${p.who})` : ''}`.slice(0, 80), p.due, '', 'deadline', 'normal', '', 'none']);
   // shortcut: the link is kept under about 12,000 characters by leaving out the furthest tasks; use a shared file if lists outgrow it
   while (encodeURIComponent(JSON.stringify(data)).length > 12000 && list.length) {
     list.pop();
@@ -152,7 +154,8 @@ export const makeBackup = (data, now = new Date()) =>
   JSON.stringify({ app: 'my-daily-room', version: data.work ? 3 : 2, exported: now.toISOString(), ...data });
 
 export const WORK = {
-  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet', 'transfer', 'show', 'shoot'],
+  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet', 'transfer', 'show', 'shoot', 'contact', 'expense'],
+  money: ['estimate', 'committed', 'paid'],
   formats: ['16:9', '9:16', '1:1', '4:5'],
   status: ['brief', 'doing', 'review', 'changes', 'approved', 'delivered'],
   verdicts: ['waiting', 'approved', 'changes', 'rejected'],
@@ -180,7 +183,11 @@ export function cleanWork(w) {
       date: realDate(w.date), where: words(w.where, 500), confirmed: w.confirmed === true };
     case 'show': return need(w.name) && { ...base, name: words(w.name, 80), show: words(w.name, 80), platform: words(w.platform, 80), launch: realDate(w.launch),
       episodes: Math.max(0, Math.min(9999, Math.floor(num(w.episodes)))), colours: strings(w.colours, 12, 7).filter(c => /^#[0-9a-f]{6}$/i.test(c)),
-      fonts: words(w.fonts, 300), logo: words(w.logo, 500), rules: words(w.rules, 2000), notes: words(w.notes) };
+      fonts: words(w.fonts, 300), logo: words(w.logo, 500), rules: words(w.rules, 2000), notes: words(w.notes),
+      template: Array.isArray(w.template) ? w.template.filter(x => x && text(x.piece).trim()).slice(0, 20).map(x => ({ piece: x.piece.slice(0, 60), before: Math.max(0, Math.min(60, Math.floor(num(x.before)))) })) : [],
+      budget: Math.max(0, num(w.budget)), currency: words(w.currency, 4) || '₹' };
+    case 'contact': return need(w.name) && { ...base, name: words(w.name, 80), company: words(w.company, 80), role: words(w.role, 80), phone: words(w.phone, 30).replace(/[^\d+ ()-]/g, ''), email: words(w.email, 120), notes: words(w.notes) };
+    case 'expense': return need(w.what) && { ...base, what: words(w.what, 200), amount: Math.max(0, num(w.amount)), date: realDate(w.date), to: words(w.to, 80), status: oneOf(WORK.money, w.status, 'estimate'), notes: words(w.notes) };
     case 'shoot': return need(w.title) && { ...base, title: words(w.title, 200), date: realDate(w.date), call: realTime(w.call), wrap: realTime(w.wrap), place: words(w.place, 300),
       crew: strings(w.crew, 40, 80), others: words(w.others, 1000), steps: steps(w.steps), notes: words(w.notes) };
     default: return null;
