@@ -46,6 +46,14 @@ function event(t, now) {
 export const calendarFile = (tasks, now = new Date()) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//My Daily Room//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
   ...tasks.flatMap(t => event(t, now)), 'END:VCALENDAR', ''].map(fold).join('\r\n');
 
+// A one-off event at the snooze time, with its own id, so it never replaces or repeats the task's own event.
+export const snoozeFile = (tasks, until, now = new Date()) => {
+  const at = new Date(until), date = ymd(at), time = at.toTimeString().slice(0, 5);
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//My Daily Room//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    ...tasks.flatMap(t => event({ ...t, id: `${t.id}-snooze-${until}`, title: `Snoozed: ${t.title}`, date, time, repeat: 'none', remind: '0', notes: t.notes || '' }, now)),
+    'END:VCALENDAR', ''].map(fold).join('\r\n');
+};
+
 export const upcoming = (tasks, now = new Date()) => [...tasks].filter(t => !t.done && t.date && (t.repeat !== 'none' || t.date >= ymd(now)));
 
 // Changes only when the calendar's copy would be wrong. Ticking a repeating task just moves it along its own pattern.

@@ -76,6 +76,7 @@ export function inQuiet(date, { quiet, from, to }) {
 function plan(list, settings, now) {
   const out = [];
   list.forEach((t, place) => {
+    if (t.snooze > now) out.push([place, t.snooze / 6e4, toDate(t.date || ymd(now), t.time || '09:00') / 6e4, inQuiet(new Date(t.snooze), settings) ? 1 : 0]); // a snoozed reminder comes back
     if (!t.remind || !t.date) return;
     let date = t.date, found = 0;
     for (let i = 0; i < 1000 && found < 14; i++) { // at most 14 of one repeating task
@@ -130,6 +131,9 @@ const clean = {
       priority: oneOf(PRIORITIES, t.priority, 'normal'), remind: oneOf(REMINDERS, t.remind, ''),
       anchorDay: t.anchorDay >= 1 && t.anchorDay <= 31 ? Math.floor(t.anchorDay) : null,
       created: stamp(t.created) || Date.now(), done: stamp(t.done), ...(stamp(t.lastDone) && { lastDone: t.lastDone }),
+      ...(stamp(t.snooze) && { snooze: t.snooze }),
+      ...(Array.isArray(t.checklist) && { checklist: t.checklist.filter(c => c && text(c.text).trim()).slice(0, 100)
+        .map((c, i) => ({ id: text(c.id) || `step-${i}`, text: c.text.slice(0, 300), done: c.done === true })) }),
     };
   },
   notes: n => (text(n.text).trim() ? { id: n.id, text: n.text, created: stamp(n.created) || Date.now() } : null),

@@ -1,6 +1,6 @@
 import { showPop } from './compat.js'; // first, so the rest can rely on it
-import { addDays, alertKey, groupTasks, inQuiet, makeBackup, newAlerts, nextDue, readBackup, toDate, trimAlerts, TYPES, WIDGET_LINK, widgetData, ymd } from './logic.js';
-import { calendarFile, calendarKey, upcoming } from './calendar.js';
+import { addDays, alertKey, groupTasks, hm, inQuiet, makeBackup, newAlerts, nextDue, readBackup, toDate, trimAlerts, TYPES, WIDGET_LINK, widgetData, ymd } from './logic.js';
+import { calendarFile, calendarKey, snoozeFile, upcoming } from './calendar.js';
 import { play, unlock } from './chime.js';
 import { del, loadAll, put, replaceAll } from './db.js';
 import { findTasks } from './parse.js';
@@ -8,7 +8,7 @@ import { initBoard } from './board.js';
 import { initPhoto } from './photo.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 6 (everything joined up)';
+const VERSION = 'Draft 7 (Hindi dates, checklists, snooze that reaches you)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
 const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map() };
@@ -42,9 +42,10 @@ const setMeta = (id, value) => save('meta', { id, value });
 const meta = id => data.meta.get(id)?.value;
 
 let toastTimer;
-function toast(message, undo, ms = 6000) {
+function toast(message, undo, ms = 6000, label = 'Undo') {
   const el = $('#toast'), button = $('#toast button');
   $('#toast span').textContent = message;
+  button.textContent = label;
   button.hidden = !undo;
   button.onclick = () => { el.hidden = true; undo(); };
   showPop(el);
@@ -71,7 +72,7 @@ function toggle(task) {
   if (task.done) save('tasks', { ...task, done: null });
   else if (task.repeat !== 'none') {
     const date = nextDue(task);
-    save('tasks', { ...task, date, lastDone: Date.now() });
+    save('tasks', { ...task, date, lastDone: Date.now(), snooze: 0, ...(task.checklist && { checklist: task.checklist.map(c => ({ ...c, done: false })) }) }); // a fresh round starts unticked
     toast(`Done. Next: ${dayText(date)}`, undo);
   } else {
     save('tasks', { ...task, done: Date.now() });
@@ -81,12 +82,25 @@ function toggle(task) {
 }
 function taskRow(t) {
   const facts = [t.date && dayText(t.date) + (t.time ? `, ${timeText(t.time)}` : ''), t.type !== 'task' && capital(t.type),
-    t.repeat !== 'none' && `Repeats ${t.repeat}`, t.priority !== 'normal' && `${capital(t.priority)} priority`].filter(Boolean).join(' · ');
+    t.repeat !== 'none' && `Repeats ${t.repeat}`, t.priority !== 'normal' && `${capital(t.priority)} priority`,
+    t.checklist?.length && `${t.checklist.filter(c => c.done).length}/${t.checklist.length} steps`].filter(Boolean).join(' · ');
   return h('li', { class: `${t.priority} ${t.done ? 'done' : ''}` },
     h('button', { class: 'tick', 'aria-label': `${t.done ? 'Mark not done' : 'Mark done'}: ${t.title}`, onclick: () => toggle(t) }),
     h('button', { class: 'open', onclick: () => openTask(t) }, h('span', {}, t.title), facts && h('span', { class: 'meta' }, facts)));
 }
 const section = (title, rows, cls = '') => rows.length ? [h('h2', { class: cls }, title, h('span', {}, String(rows.length))), h('ul', { class: 'list' }, rows)] : [];
+
+// Every overdue task moves to today in one tap. A time that has already gone today is dropped. Undo puts them back.
+function moveOverdue() {
+  const today = ymd(new Date()), now = hm(new Date()), late = groupTasks(data.tasks.values()).overdue;
+  if (!late.length) return;
+  const moved = late.map(t => ({ ...t, date: today, time: t.time && t.time > now ? t.time : '', snooze: 0,
+    anchorDay: t.repeat === 'monthly' ? t.anchorDay : toDate(today).getDate() }));
+  save('tasks', ...moved);
+  render();
+  toast(`${moved.length === 1 ? '1 task' : `${moved.length} tasks`} moved to today`, () => { save('tasks', ...late); render(); });
+}
+const overdueBar = g => g.overdue.length > 0 && h('div', { class: 'bar move' }, h('button', { onclick: moveOverdue }, 'Move all overdue to today'));
 
 const newTask = () => ({ id: crypto.randomUUID(), title: '', notes: '', date: '', time: '', type: 'task', repeat: 'none', priority: 'normal', remind: '', anchorDay: null, created: Date.now(), done: null });
 // One line, like "Call Ravi tomorrow at 5", saved at once. Undo takes it back.
@@ -135,6 +149,7 @@ function openTask(task, suggestion) {
 function fillTask() {
   for (const f of ['title', 'date', 'time', 'remind', 'repeat', 'priority', 'notes']) if (fields[f].value !== draft[f]) fields[f].value = draft[f];
   for (const b of form.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', draft[b.dataset.set] === b.value);
+  drawChecklist();
   const added = draft.date && (meta('calendar') || {})[draft.id];
   $('#task-calendar').disabled = !draft.date || !draft.title.trim();
   $('#task-calendar').textContent = !added ? 'Add to iPhone Calendar' : added === calendarKey(draft) ? 'Add to iPhone Calendar again' : 'Calendar has the old version: add again';
@@ -142,6 +157,7 @@ function fillTask() {
 function changeTask(changes) {
   // The same rule everywhere: giving a time, or choosing the type Reminder, sets a reminder. You can still turn it off.
   if (!draft.remind && ((changes.time && !draft.time) || changes.type === 'reminder')) changes = { ...changes, remind: '0' };
+  if ('date' in changes || 'time' in changes || 'remind' in changes) changes = { ...changes, snooze: 0 }; // a snooze belongs to the old time
   Object.assign(draft, changes);
   if (changes.date === '') Object.assign(draft, { time: '', repeat: 'none', remind: '' }); // these need a date
   else if (!draft.date && (draft.time || draft.repeat !== 'none' || draft.remind)) draft.date = ymd(new Date());
@@ -154,6 +170,25 @@ function changeTask(changes) {
 }
 form.addEventListener('input', e => { if (e.target.name) changeTask({ [e.target.name]: e.target.value }); });
 form.addEventListener('click', e => { const b = e.target.closest('[data-set]'); if (b) changeTask({ [b.dataset.set]: b.value }); });
+// ---- Checklist inside a task: steps you tick off one by one ----
+const checkNew = $('#check-new');
+function drawChecklist() {
+  const list = draft.checklist || [], set = checklist => changeTask({ checklist });
+  $('#check-count').textContent = list.length ? `${list.filter(c => c.done).length} of ${list.length} done` : '';
+  $('#check-list').replaceChildren(...list.map(c => h('li', { class: c.done ? 'done' : '' },
+    h('label', {}, h('input', { type: 'checkbox', ...(c.done && { checked: '' }), onchange: e => set(list.map(x => (x.id === c.id ? { ...x, done: e.target.checked } : x))) }), h('span', {}, c.text)),
+    h('button', { type: 'button', class: 'quiet', 'aria-label': `Remove step: ${c.text}`, onclick: () => set(list.filter(x => x.id !== c.id)) }, '×'))));
+}
+function addStep() {
+  const text = checkNew.value.trim();
+  if (!text) return;
+  changeTask({ checklist: [...(draft.checklist || []), { id: crypto.randomUUID(), text: text.slice(0, 300), done: false }] });
+  checkNew.value = '';
+  checkNew.focus();
+}
+$('#check-add').addEventListener('click', addStep);
+checkNew.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addStep(); } }); // Enter adds a step instead of closing the form
+
 function nextSuggestion() { if (suggestions.length) openTask(null, suggestions.shift()); }
 $('#task-skip').addEventListener('click', () => taskSheet.close('skip'));
 $('#task-calendar').addEventListener('click', async () => { await addToCalendar([data.tasks.get(draft.id)]); fillTask(); });
@@ -381,13 +416,18 @@ function showCard() {
   if (!onCard.length || $('dialog[open]')) return; // an open form comes first; the card follows when it closes
   const one = onCard.length === 1 && alertTask(onCard[0]);
   const close = after => () => { if (one) markRead(onCard[0].key); onCard = []; card.hidden = true; after?.(); render(); };
+  // A snooze is kept on the task too, so Calendar or Scriptable can bring it back while the app is closed.
   const snooze = minutes => () => {
-    const keys = onCard.map(a => a.key);
-    setMeta('alerts', alerts().map(a => (keys.includes(a.key) ? { ...a, until: Date.now() + minutes * 6e4 } : a)));
+    const keys = onCard.map(a => a.key), until = Date.now() + minutes * 6e4, tasks = onCard.map(alertTask).filter(Boolean);
+    setMeta('alerts', alerts().map(a => (keys.includes(a.key) ? { ...a, until } : a)));
+    if (tasks.length) save('tasks', ...tasks.map(t => ({ ...data.tasks.get(t.id), snooze: until })));
     onCard = [];
     card.hidden = true;
     render();
-    toast(`It will come back in ${minutes === 60 ? '1 hour' : `${minutes} minutes`}, while the app is open`);
+    const when = minutes === 60 ? '1 hour' : `${minutes} minutes`, route = closedRoute();
+    if (route === 'calendar') toast(`Back in ${when}. Add it to Calendar so it rings with the app closed.`, () => handOver([new File([snoozeFile(tasks, until)], 'snooze.ics', { type: 'text/calendar' })], 'Calendar'), 15000, 'Add to Calendar');
+    else if (route === 'scriptable' && meta('widgets')) toast(`Back in ${when}. Send it to Scriptable so it rings with the app closed.`, updateWidgets, 15000, 'Send');
+    else toast(`It will come back in ${when}, while the app is open`);
   };
   card.replaceChildren(h('strong', {}, one ? one.title : `${onCard.length} reminders`),
     h('p', { class: 'meta' }, one ? dueText(one) : onCard.slice(0, 3).map(a => a.title).join(', ') + (onCard.length > 3 ? ' and more' : '')),
@@ -462,7 +502,8 @@ let widgetScript = '';
 fetch('widget.js').then(r => r.text()).then(t => { widgetScript = t; }).catch(console.error); // ready early: iPhone only allows copying right on the tap
 const widgetList = () => { const list = widgetData({ tasks: data.tasks.values(), notes: data.notes.values(), settings: settings() }); return closedRoute() === 'scriptable' ? list : { ...list, alerts: [] }; };
 // Only a changed task or note makes them old. A new day does not: the widgets work out "overdue" and "tomorrow" themselves.
-const widgetKey = list => JSON.stringify([list.tasks.map(String).sort(), list.note, closedRoute() === 'scriptable']);
+const widgetKey = list => JSON.stringify([list.tasks.map(String).sort(), list.note, closedRoute() === 'scriptable',
+  [...data.tasks.values()].filter(t => t.snooze && !t.done).map(t => t.id + t.snooze).sort()]); // a new snooze needs sending too
 const widgetsOld = () => meta('widgets') && meta('widgets') !== widgetKey(widgetList());
 function updateWidgets() {
   if (!closedRoute()) setSetting({ closed: 'scriptable' }); // with nothing chosen yet, using it chooses it
@@ -504,7 +545,7 @@ const pages = {
       !closedRoute() && upcoming(data.tasks.values()).some(t => t.remind) && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, 'Reminders come only while this app is open.'), h('button', { onclick: () => { view = 'more'; render(); $('#reminders').scrollIntoView(); } }, 'Choose how'))),
       closedRoute() === 'calendar' && calendarBehind().length > 0 && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, `${calendarBehind().length} new or changed reminders are not in Calendar.${calendarBehind().some(t => (meta('calendar') || {})[t.id]) ? ' For a changed one, delete its old event there first.' : ''}`), h('button', { onclick: () => addToCalendar(calendarBehind()) }, 'Add to Calendar'))),
       widgetsOld() && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, `Your widgets${closedRoute() === 'scriptable' ? ' and reminders' : ''} use an older list.`), h('button', { onclick: updateWidgets }, 'Update widgets'))),
-      section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)),
+      section('Overdue', g.overdue.map(taskRow), 'late'), overdueBar(g), section('Due today', g.today.map(taskRow)),
       !g.today.length && h('p', { class: 'empty' }, 'Nothing else due today.'),
       section('Next 7 days', g.week.map(taskRow)), section("Today's notes", notes.map(noteRow))];
   },
@@ -513,7 +554,7 @@ const pages = {
     const show = () => {
       query = box.value;
       const words = query.toLowerCase().split(/\s+/).filter(Boolean), has = text => words.every(w => text.toLowerCase().includes(w));
-      const tasks = [...data.tasks.values()].filter(t => has(`${t.title} ${t.notes}`)).sort((a, b) => !!a.done - !!b.done || newest(a, b)), notes = [...data.notes.values()].filter(n => has(n.text)).sort(newest);
+      const tasks = [...data.tasks.values()].filter(t => has(`${t.title} ${t.notes} ${(t.checklist || []).map(c => c.text).join(' ')}`)).sort((a, b) => !!a.done - !!b.done || newest(a, b)), notes = [...data.notes.values()].filter(n => has(n.text)).sort(newest);
       const found = [...section('Tasks', tasks.map(taskRow)), ...section('Notes', notes.map(noteRow))];
       results.replaceChildren(...(!words.length ? [] : found.length ? found : [h('p', { class: 'empty' }, 'Nothing found.')]));
     };
@@ -530,7 +571,7 @@ const pages = {
   tasks() {
     const g = groupTasks(data.tasks.values()), done = [...data.tasks.values()].filter(t => t.done).sort((a, b) => b.done - a.done);
     return [h('h1', {}, 'Tasks'), quickBar(), !data.tasks.size && h('p', { class: 'empty' }, 'No tasks yet. Type one above, or tap Add for the full form.'),
-      section('Overdue', g.overdue.map(taskRow), 'late'), section('Due today', g.today.map(taskRow)), section('Next 7 days', g.week.map(taskRow)),
+      section('Overdue', g.overdue.map(taskRow), 'late'), overdueBar(g), section('Due today', g.today.map(taskRow)), section('Next 7 days', g.week.map(taskRow)),
       section('Later', g.later.map(taskRow)), section('No date', g.undated.map(taskRow)),
       done.length && h('details', $('#tasks details')?.open ? { open: '' } : {}, h('summary', {}, `Completed (${done.length})`), h('ul', { class: 'list' }, done.map(taskRow)))];
   },
@@ -598,6 +639,13 @@ async function start() {
   try {
     const stored = await loadAll();
     for (const s of Object.keys(data)) stored[s].forEach(i => data[s].set(i.id, i));
+    // Notes typed straight onto the board before Draft 6 become real notes once, so they show in Notes and search too.
+    if (!meta('boardNotes')) {
+      const loose = [...data.board.values()].filter(b => b.kind === 'note' && !b.noteId && (b.text || '').trim());
+      const notes = loose.map(b => ({ id: crypto.randomUUID(), text: b.text, created: meta('started') || Date.now() }));
+      if (notes.length) { await save('notes', ...notes); await save('board', ...loose.map((b, i) => ({ ...b, noteId: notes[i].id, text: '' }))); }
+      await setMeta('boardNotes', 1);
+    }
     board = initBoard({ items: data.board, save: (...i) => save('board', ...i), remove: ids => remove('board', ...ids), toast, editText,
       noteOf(id) { const n = data.notes.get(id); return n && { text: n.text, when: format(n.created, { dateStyle: 'medium', timeStyle: 'short' }) }; },
       openNote: id => openNote(id ? data.notes.get(id) : undefined),

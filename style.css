@@ -176,3 +176,14 @@ input[type=range] { -webkit-appearance: auto; appearance: auto; accent-color: va
   nav button { flex: none; min-height: 64px; }
   dialog { width: 560px; height: min(820px, 92dvh); margin: auto; top: 0; right: 0; bottom: 0; border-radius: 18px; }
 }
+
+/* Draft 7: checklist steps inside a task, and the overdue button */
+.checks { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 6px; }
+.checks li { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 6px 4px 10px; }
+.checks label { flex: 1; display: flex; align-items: center; gap: 10px; margin: 0; }
+.checks input[type=checkbox] { width: 22px; height: 22px; min-height: 0; padding: 0; flex: none; accent-color: var(--accent, #14604f); }
+.checks li.done span { text-decoration: line-through; color: var(--soft); }
+.checks .quiet { min-width: 44px; background: none; border: 0; font-size: 1.3rem; color: var(--soft); }
+.add-step { display: flex; gap: 8px; }
+.add-step input { flex: 1; }
+.bar.move { margin: -4px 0 14px; }
