@@ -200,3 +200,33 @@ input[type=range] { -webkit-appearance: auto; appearance: auto; accent-color: va
 .shelf .mark { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: #0005; color: #fff; display: grid; place-items: center; font-weight: 700; }
 .shelf .tile.on .mark { background: var(--accent); color: var(--on-accent); }
 .shelf .edited { position: absolute; left: 6px; bottom: 6px; font-size: .75rem; padding: 1px 6px; border-radius: 8px; background: #000a; color: #fff; }
+
+/* Draft 9: the Work room */
+.page > .chips, .page > .tabs { margin-top: 14px; }
+.tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; -webkit-overflow-scrolling: touch; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: none; border-radius: 22px; padding: 0 14px; font-size: .94rem; }
+.chips.shows button { min-height: 38px; font-size: .88rem; }
+.open.pad, .open .pad { padding-left: 14px; }
+.list li > span.open { display: block; padding: 10px 14px 10px 2px; }
+.list .side { flex: none; align-self: center; margin-right: 8px; min-height: 38px; padding: 0 12px; font-size: .9rem; }
+.load { display: block; height: 5px; margin-top: 6px; border-radius: 3px; background: var(--line); overflow: hidden; max-width: 220px; }
+.load i { display: block; height: 100%; width: 0; background: var(--accent); }
+.answers { display: flex; gap: 6px; align-items: center; padding-right: 8px; }
+.answers button { min-height: 38px; padding: 0 10px; font-size: .88rem; }
+.list li.stale { box-shadow: inset 5px 0 var(--bad); }
+.list li.today .open > span:first-child { font-weight: 650; }
+.star { flex: none; width: 48px; border: 0; background: none; font-size: 1.3rem; color: var(--soft); padding: 0; }
+.star[aria-pressed=true] { background: none; color: #c98a00; }
+.ideas .text, .list .meta.text { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.st-review .open .meta, .st-changes .open .meta { color: var(--ink); }
+.st-changes .tick::before { border-color: var(--bad); }
+.focus .list { margin: 0; }
+.focus .slot { padding: 6px 8px; width: 100%; }
+.focus .slot input { min-height: 42px; border-style: dashed; }
+.stack { display: grid; gap: 12px; }
+#work-fields h3 { margin: 4px 0 0; font-size: 1rem; }
+.plain { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.plain .late { color: var(--bad); }
+#work-sheet header > button:first-child { margin-right: auto; }
+#work-sheet header h2 { margin-right: auto; font-size: 1rem; }

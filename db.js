@@ -1,9 +1,9 @@
 // IndexedDB, the iPhone's on-device database. Every record has an "id".
-const STORES = ['tasks', 'notes', 'board', 'meta', 'photos']; // photos: the photo library, version 2
+const STORES = ['tasks', 'notes', 'board', 'meta', 'photos', 'work']; // photos: the photo library (version 2); work: the Work room (version 3)
 let connection, queue = Promise.resolve();
 
 const open = () => connection ??= new Promise((resolve, reject) => {
-  const request = indexedDB.open('my-daily-room', 2);
+  const request = indexedDB.open('my-daily-room', 3);
   request.onupgradeneeded = () => STORES.forEach(s => { if (!request.result.objectStoreNames.contains(s)) request.result.createObjectStore(s, { keyPath: 'id' }); }); // adds what is missing, keeps the rest
   request.onerror = () => { connection = null; reject(request.error); };
   request.onsuccess = () => {
@@ -44,7 +44,7 @@ export async function loadAll() {
 export const put = (name, ...items) => write(store => items.forEach(i => store(name).put(i)));
 export const del = (name, ...ids) => write(store => ids.forEach(id => store(name).delete(id)));
 // One transaction: the import either fully succeeds or changes nothing.
-export const replaceAll = data => write(store => ['tasks', 'notes', 'board'].forEach(s => {
+export const replaceAll = data => write(store => ['tasks', 'notes', 'board', ...(data.work ? ['work'] : [])].forEach(s => {
   store(s).clear();
   data[s].forEach(i => store(s).put(i));
 }));

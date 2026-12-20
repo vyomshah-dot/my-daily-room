@@ -147,14 +147,42 @@ const clean = {
   },
 };
 
+// Version 3 adds "work": deliverables, team, releases, approvals, ideas, meetings and snippets. Only backup files carry it, never the GitHub copy.
 export const makeBackup = (data, now = new Date()) =>
-  JSON.stringify({ app: 'my-daily-room', version: 2, exported: now.toISOString(), ...data });
+  JSON.stringify({ app: 'my-daily-room', version: data.work ? 3 : 2, exported: now.toISOString(), ...data });
+
+export const WORK = {
+  kinds: ['deliverable', 'person', 'release', 'approval', 'idea', 'meeting', 'snippet'],
+  status: ['brief', 'doing', 'review', 'changes', 'approved', 'delivered'],
+  verdicts: ['waiting', 'approved', 'changes', 'rejected'],
+  groups: ['Supers', 'Captions', 'Hashtags', 'Replies', 'Other'],
+};
+const words = (v, max = 4000) => text(v).slice(0, max);
+const steps = v => (Array.isArray(v) ? v.filter(c => c && text(c.text).trim()).slice(0, 50)
+  .map((c, i) => ({ id: text(c.id) || `step-${i}`, text: c.text.slice(0, 200), done: c.done === true })) : []);
+const strings = (v, n, max) => (Array.isArray(v) ? v.filter(x => text(x).trim()).slice(0, n).map(x => x.slice(0, max)) : []);
+export function cleanWork(w) {
+  if (!w || !text(w.id) || !WORK.kinds.includes(w.kind)) return null;
+  const base = { id: w.id, kind: w.kind, show: words(w.show, 80), created: stamp(w.created) || Date.now() };
+  const need = v => text(v).trim();
+  switch (w.kind) {
+    case 'deliverable': return need(w.title) && { ...base, title: words(w.title, 200), piece: words(w.piece, 40), owner: words(w.owner, 80), due: realDate(w.due),
+      status: oneOf(WORK.status, w.status, 'brief'), files: words(w.files, 500), notes: words(w.notes), steps: steps(w.steps), done: stamp(w.done) };
+    case 'person': return need(w.name) && { ...base, name: words(w.name, 80), role: words(w.role, 120), notes: words(w.notes) };
+    case 'release': return need(w.title) && { ...base, title: words(w.title, 200), date: realDate(w.date), time: realDate(w.date) && realTime(w.time), platform: words(w.platform, 80), notes: words(w.notes) };
+    case 'approval': return need(w.what) && { ...base, what: words(w.what, 200), to: words(w.to, 80), sent: realDate(w.sent), verdict: oneOf(WORK.verdicts, w.verdict, 'waiting'), decided: realDate(w.decided), notes: words(w.notes) };
+    case 'idea': return need(w.text) && { ...base, text: words(w.text), tags: strings(w.tags, 10, 30), star: w.star === true };
+    case 'meeting': return need(w.title) && { ...base, title: words(w.title, 200), date: realDate(w.date), text: words(w.text, 20000), made: strings(w.made, 200, 300) };
+    case 'snippet': return need(w.text) && { ...base, title: words(w.title, 80), text: words(w.text, 5000), group: oneOf(WORK.groups, w.group, 'Other'), uses: Math.max(0, Math.floor(num(w.uses))) };
+    default: return null;
+  }
+}
 
 export function readBackup(json) {
   let raw;
   try { raw = JSON.parse(json); } catch { throw new Error('This file is damaged or is not a backup.'); }
   if (raw?.app !== 'my-daily-room') throw new Error('This file is not a My Daily Room backup.');
-  if (![1, 2].includes(raw.version)) throw new Error('This backup came from a newer version of the app. Update the app first.');
+  if (![1, 2, 3].includes(raw.version)) throw new Error('This backup came from a newer version of the app. Update the app first.');
   const out = { exported: raw.exported, skipped: 0 };
   for (const store of ['tasks', 'notes', 'board']) {
     if (!Array.isArray(raw[store])) throw new Error('This backup is incomplete.');
@@ -165,5 +193,10 @@ export function readBackup(json) {
   const noteIds = new Set(out.notes.map(n => n.id)), cards = out.board.filter(b => !b.noteId || noteIds.has(b.noteId));
   out.skipped += out.board.length - cards.length; // cards whose note is missing
   out.board = cards;
+  if (Array.isArray(raw.work)) { // only in version 3 files; an older file leaves your work as it is
+    const good = raw.work.map(cleanWork).filter(Boolean);
+    out.skipped += raw.work.length - good.length;
+    out.work = good;
+  }
   return out;
 }

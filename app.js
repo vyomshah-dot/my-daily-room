@@ -6,13 +6,14 @@ import { del, loadAll, put, replaceAll } from './db.js';
 import { findTasks } from './parse.js';
 import { initBoard } from './board.js';
 import { initPhoto } from './photo.js';
+import { initWork } from './work.js';
 import { fetchCopy, saveCopy } from './github.js';
 
-const VERSION = 'Draft 8 (photo library you can manage)';
+const VERSION = 'Draft 9 (Work room: deliverables, team, releases, approvals, ideas, meetings, snippets, top 3)';
 const WEEK = 7 * 864e5;
 const $ = s => document.querySelector(s);
-const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map(), photos: new Map() };
-let view = 'today', board, photo;
+const data = { tasks: new Map(), notes: new Map(), board: new Map(), meta: new Map(), photos: new Map(), work: new Map() };
+let view = 'today', board, photo, work;
 
 // Text always goes in as text, never as HTML, so nothing typed or imported can run as code.
 function h(tag, props = {}, ...kids) {
@@ -39,6 +40,9 @@ const save = (store, ...items) => {
 };
 const remove = (store, ...ids) => { ids.forEach(id => data[store].delete(id)); setMeta('changed', Date.now()); return del(store, ...ids).catch(failed); };
 const setMeta = (id, value) => save('meta', { id, value });
+// The Work room is kept out of the GitHub copy, so its changes do not mark that copy as behind.
+const saveWork = (...items) => { items.forEach(i => data.work.set(i.id, i)); return put('work', ...items).catch(failed); };
+const removeWork = (...ids) => { ids.forEach(id => data.work.delete(id)); return del('work', ...ids).catch(failed); };
 const meta = id => data.meta.get(id)?.value;
 
 let toastTimer;
@@ -271,7 +275,7 @@ const noteRow = n => h('li', { class: 'note' }, h('button', { class: 'open', onc
   h('span', { class: 'text' }, n.text), h('span', { class: 'meta' }, format(n.created, { dateStyle: 'medium', timeStyle: 'short' }))));
 
 // ---- Backup ----
-const hasData = () => data.tasks.size + data.notes.size + data.board.size > 0;
+const hasData = () => data.tasks.size + data.notes.size + data.board.size + data.work.size > 0;
 const backupDue = () => hasData() && Date.now() - Math.max(meta('backup') || 0, meta('started') || 0) > WEEK;
 // Hands a file to the iPhone's share sheet, or downloads it on a computer. Several versions of one file can be offered.
 async function handOver(files, what) {
@@ -291,7 +295,7 @@ async function handOver(files, what) {
 }
 const everything = () => ({ tasks: [...data.tasks.values()], notes: [...data.notes.values()], board: [...data.board.values()] });
 async function exportBackup() {
-  const json = makeBackup(everything());
+  const json = makeBackup({ ...everything(), work: [...data.work.values()] }); // the file keeps your Work room too; the GitHub copy does not
   const name = `my-daily-room-${ymd(new Date())}`;
   // Some Safari versions may refuse to share .json, so the same content is offered as .txt. Import reads both.
   const files = [new File([json], `${name}.json`, { type: 'application/json' }), new File([json], `${name}.txt`, { type: 'text/plain' })];
@@ -303,12 +307,12 @@ async function exportBackup() {
 async function importBackup(json) { // true when it was restored
   let backup;
   try { backup = readBackup(json); } catch (error) { toast(error.message); return false; }
-  const count = b => `${b.tasks.length} tasks, ${b.notes.length} notes and ${b.board.length} board items`;
-  const now = { tasks: [...data.tasks], notes: [...data.notes], board: [...data.board] };
+  const count = b => `${b.tasks.length} tasks, ${b.notes.length} notes, ${b.board.length} board items${b.work ? ` and ${b.work.length} Work room items` : ''}`;
+  const now = { tasks: [...data.tasks], notes: [...data.notes], board: [...data.board], ...(backup.work && { work: [...data.work] }) };
   const made = Date.parse(backup.exported);
   if (!confirm(`Restore this backup${made ? ` from ${format(made, { dateStyle: 'medium' })}` : ''}?\n\nIt has ${count(backup)}.\n\nIt REPLACES what is in the app now: ${count(now)}.${backup.skipped ? `\n\n${backup.skipped} damaged items will be left out.` : ''}`)) return false;
   try { await replaceAll(backup); } catch (error) { console.error(error); toast('Import failed. Nothing was changed.'); return false; }
-  for (const s of ['tasks', 'notes', 'board']) { data[s].clear(); backup[s].forEach(i => data[s].set(i.id, i)); }
+  for (const s of ['tasks', 'notes', 'board', ...(backup.work ? ['work'] : [])]) { data[s].clear(); backup[s].forEach(i => data[s].set(i.id, i)); }
   if (made) setMeta('backup', Math.min(made, Date.now()));
   setMeta('changed', Date.now());
   checkAlerts(true);
@@ -538,7 +542,7 @@ const pages = {
     return [h('div', { class: 'top' }, h('h1', {}, `Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}`),
       h('div', { class: 'bar' }, h('button', { onclick: () => { view = 'search'; query = ''; render(); $('#search input').focus(); } }, 'Search'),
         h('button', { onclick: () => { view = 'alerts'; render(); } }, 'Alerts', unread().length && h('b', { class: 'count' }, String(unread().length))))),
-      h('p', { class: 'meta' }, format(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })), installCard(), quickBar(),
+      h('p', { class: 'meta' }, format(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })), installCard(), quickBar(), work.focusCard(),
       backupDue() && h('div', { class: 'banner' }, h('p', {}, 'Time for your weekly backup. If the app is deleted, everything in it goes too.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'))),
       meta('github')?.problem && h('div', { class: 'banner warn' }, h('p', {}, `GitHub copy: ${meta('github').problem}`), h('div', { class: 'bar' }, h('button', { onclick: () => { view = 'more'; render(); } }, 'Open More'))),
@@ -546,16 +550,16 @@ const pages = {
       closedRoute() === 'calendar' && calendarBehind().length > 0 && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, `${calendarBehind().length} new or changed reminders are not in Calendar.${calendarBehind().some(t => (meta('calendar') || {})[t.id]) ? ' For a changed one, delete its old event there first.' : ''}`), h('button', { onclick: () => addToCalendar(calendarBehind()) }, 'Add to Calendar'))),
       widgetsOld() && h('div', { class: 'banner' }, h('div', { class: 'bar' }, h('span', {}, `Your widgets${closedRoute() === 'scriptable' ? ' and reminders' : ''} use an older list.`), h('button', { onclick: updateWidgets }, 'Update widgets'))),
       section('Overdue', g.overdue.map(taskRow), 'late'), overdueBar(g), section('Due today', g.today.map(taskRow)),
-      !g.today.length && h('p', { class: 'empty' }, 'Nothing else due today.'),
+      !g.today.length && h('p', { class: 'empty' }, 'Nothing else due today.'), work.todayParts(),
       section('Next 7 days', g.week.map(taskRow)), section("Today's notes", notes.map(noteRow))];
   },
   search() {
-    const results = h('div'), box = h('input', { type: 'search', class: 'find', value: query, 'aria-label': 'Search tasks and notes', placeholder: 'Search tasks and notes', autocomplete: 'off', enterkeyhint: 'search' });
+    const results = h('div'), box = h('input', { type: 'search', class: 'find', value: query, 'aria-label': 'Search tasks, notes and work', placeholder: 'Search tasks, notes and work', autocomplete: 'off', enterkeyhint: 'search' });
     const show = () => {
       query = box.value;
       const words = query.toLowerCase().split(/\s+/).filter(Boolean), has = text => words.every(w => text.toLowerCase().includes(w));
       const tasks = [...data.tasks.values()].filter(t => has(`${t.title} ${t.notes} ${(t.checklist || []).map(c => c.text).join(' ')}`)).sort((a, b) => !!a.done - !!b.done || newest(a, b)), notes = [...data.notes.values()].filter(n => has(n.text)).sort(newest);
-      const found = [...section('Tasks', tasks.map(taskRow)), ...section('Notes', notes.map(noteRow))];
+      const found = [...section('Tasks', tasks.map(taskRow)), ...section('Notes', notes.map(noteRow)), ...(words.length ? section('Work', work.find(words)) : [])];
       results.replaceChildren(...(!words.length ? [] : found.length ? found : [h('p', { class: 'empty' }, 'Nothing found.')]));
     };
     box.addEventListener('input', show);
@@ -575,6 +579,7 @@ const pages = {
       section('Later', g.later.map(taskRow)), section('No date', g.undated.map(taskRow)),
       done.length && h('details', $('#tasks details')?.open ? { open: '' } : {}, h('summary', {}, `Completed (${done.length})`), h('ul', { class: 'list' }, done.map(taskRow)))];
   },
+  work: () => work.page(),
   notes() {
     const notes = [...data.notes.values()].sort(newest);
     return [h('h1', {}, 'Notes'), notes.length ? h('ul', { class: 'list' }, notes.map(noteRow)) : h('p', { class: 'empty' }, 'No notes yet. Tap the microphone, then speak or type.')];
@@ -588,11 +593,11 @@ const pages = {
     return [h('h1', {}, 'More'), installCard(),
       alertCard(), githubCard(), h('div', { class: 'card' }, h('h2', {}, 'Backup file'), h('p', {}, last ? `Last backup: ${format(last, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No backup yet.'),
         h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: exportBackup }, 'Export backup'), h('button', { onclick: () => picker.click() }, 'Import backup')), picker,
-        h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. Photos in the Photos tab are not included: save the ones you need to Files.'),
+        h('p', { class: 'hint' }, 'In the share sheet, choose "Save to Files". Backups are plain, unlocked files with everything in them, so keep them private. Photos in the Photos tab are not included: save the ones you need to Files. The Work room is included, team names too.'),
         storage, h('p', { class: 'hint' }, 'Deleting the app or clearing its website data erases everything on this phone. Only a backup file or your GitHub copy can bring it back.')),
       widgetCard(),
       h('div', { class: 'card' }, h('h2', {}, 'About'), h('p', {}, VERSION),
-        h('p', { class: 'hint' }, 'No tracking. Your data leaves this phone only if you connect GitHub, or hand it to another app yourself.'))];
+        h('p', { class: 'hint' }, 'No tracking. Your data leaves this phone only if you connect GitHub, or hand it to another app yourself. The Work room never goes to GitHub.'))];
   },
 };
 let query = '';
@@ -656,6 +661,7 @@ async function start() {
       savePhoto: (...p) => put('photos', ...p).catch(error => { failed(error); throw error; }), removePhotos: (...ids) => del('photos', ...ids).catch(failed),
       legacy: { photo: meta('photo'), edits: meta('photoEdits') }, dropLegacy: () => { data.meta.delete('photo'); data.meta.delete('photoEdits'); return del('meta', 'photo', 'photoEdits').catch(failed); },
       toBoard(picture) { view = 'board'; render(); board.addImage(picture); } });
+    work = initWork({ h, data, saveWork, removeWork, saveTasks: (...t) => save('tasks', ...t), newTask, meta, setMeta, toast, dayText, render, go: v => { view = v; render(); } });
     if (!meta('started')) setMeta('started', Date.now());
     $('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { view = b.dataset.view; render(); } });
     $('#mic').addEventListener('click', () => openNote());
